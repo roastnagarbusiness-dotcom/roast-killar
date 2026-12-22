@@ -1,4 +1,4 @@
-import { Search, ShieldCheck, X } from 'lucide-react';
+import { Download, Search, ShieldCheck, WifiOff, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BUILT_IN_BANNERS,
@@ -29,6 +29,8 @@ import {
   RulesModal,
   WithdrawModal,
 } from './components/Modals';
+import { InstallAppModal } from './components/InstallAppModal';
+import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 
 function ArenaShell() {
   const { user, profile, isAdmin, authReady, authError, signInWithGoogle, clearAuthError } =
@@ -53,6 +55,10 @@ function ArenaShell() {
   const [resultsTarget, setResultsTarget] = useState<Tournament | null>(null);
   const [depositOpen, setDepositOpen] = useState(false);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
+  const [installOpen, setInstallOpen] = useState(false);
+
+  const pwa = usePWAInstall();
+  const isOnline = useOnlineStatus();
 
   const [toast, setToast] = useState<string | null>(null);
   const [walletRefreshSignal, setWalletRefreshSignal] = useState(0);
@@ -242,10 +248,11 @@ function ArenaShell() {
                     </a>
                     <button
                       type="button"
-                      onClick={() => setActiveView('wallet')}
-                      className="inline-flex items-center justify-center px-5 py-3 text-sm font-semibold rounded-lg border border-white/18 bg-[#0A0C0F]/60 hover:bg-white/[0.08] text-white transition-colors whitespace-nowrap"
+                      onClick={() => setInstallOpen(true)}
+                      className="inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold rounded-lg border border-white/18 bg-[#0A0C0F]/60 hover:bg-white/[0.08] text-white transition-colors whitespace-nowrap"
                     >
-                      Open Coin Wallet
+                      <Download className="w-4 h-4 text-[#FB923C]" />
+                      {pwa.isInstalled ? 'Share App Link' : 'Download App'}
                     </button>
                   </div>
                 </div>
@@ -545,6 +552,14 @@ function ArenaShell() {
             >
               Wallet
             </button>
+            <button
+              type="button"
+              onClick={() => setInstallOpen(true)}
+              className="inline-flex items-center gap-1.5 text-[#FB923C] hover:text-white transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Download App
+            </button>
             <span>© 2026 ROAST KILLAR</span>
           </div>
         </div>
@@ -609,6 +624,23 @@ function ArenaShell() {
             notify('Withdrawal request submitted for Admin review.');
           }}
         />
+      )}
+
+      {installOpen && (
+        <InstallAppModal
+          isInstallable={pwa.isInstallable}
+          isInstalled={pwa.isInstalled}
+          isIOS={pwa.isIOS}
+          onInstall={pwa.install}
+          onClose={() => setInstallOpen(false)}
+        />
+      )}
+
+      {!isOnline && (
+        <div className="fixed bottom-5 left-5 z-50 inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-amber-600/95 text-white text-xs font-medium shadow-xl">
+          <WifiOff className="w-3.5 h-3.5" />
+          <span>Offline — showing cached content</span>
+        </div>
       )}
     </div>
   );
