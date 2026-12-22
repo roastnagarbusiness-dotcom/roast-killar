@@ -2,7 +2,7 @@ import { Check, Copy, Download, Share2, Smartphone, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { copyToClipboard } from '../lib/formatters';
 
-const PUBLIC_SHARED_URL = 'https://ais-pre-ycegbzsvsucjcmwfj7gla2-1052580452991.asia-east1.run.app';
+export const OFFICIAL_APP_URL = 'https://roast-killar.vercel.app';
 
 interface InstallAppModalProps {
   isInstallable: boolean;
@@ -13,9 +13,7 @@ interface InstallAppModalProps {
 }
 
 export function getOfficialAppUrl(): string {
-  if (typeof window === 'undefined') return PUBLIC_SHARED_URL;
-  if (window.location.hostname.includes('ais-dev-')) return PUBLIC_SHARED_URL;
-  return window.location.origin;
+  return OFFICIAL_APP_URL;
 }
 
 export function InstallAppModal({

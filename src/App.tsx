@@ -1,4 +1,4 @@
-import { Download, Search, ShieldCheck, WifiOff, X } from 'lucide-react';
+import { Download, Search, Share2, ShieldCheck, WifiOff, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BUILT_IN_BANNERS,
@@ -13,7 +13,7 @@ import {
   fetchWalletTransactions,
 } from './lib/db';
 import { extractFriendlyError } from './lib/firebase';
-import { formatCoins } from './lib/formatters';
+import { copyToClipboard, formatCoins } from './lib/formatters';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ActiveView, Header } from './components/Header';
@@ -29,7 +29,7 @@ import {
   RulesModal,
   WithdrawModal,
 } from './components/Modals';
-import { InstallAppModal } from './components/InstallAppModal';
+import { InstallAppModal, OFFICIAL_APP_URL } from './components/InstallAppModal';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 
 function ArenaShell() {
@@ -67,6 +67,28 @@ function ArenaShell() {
     setToast(text);
     window.setTimeout(() => setToast(null), 3500);
   }, []);
+
+  const handleShareApp = useCallback(async () => {
+    const shareData = {
+      title: 'ROAST KILLAR — Free Fire Tournaments',
+      text: 'Join daily Free Fire custom room tournaments and win prizes on ROAST KILLAR.',
+      url: OFFICIAL_APP_URL,
+    };
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share(shareData);
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+      }
+    }
+    const ok = await copyToClipboard(OFFICIAL_APP_URL);
+    if (ok) {
+      notify(`App link copied! Ready to share: ${OFFICIAL_APP_URL}`);
+    }
+  }, [notify]);
 
   const refreshTournaments = useCallback(async () => {
     setLoadingTournaments(true);
@@ -239,20 +261,30 @@ function ArenaShell() {
                     private Room ID & Password 15 minutes before launch, and withdraw winnings
                     straight to your UPI ID.
                   </p>
-                  <div className="pt-2 flex flex-wrap items-center gap-3.5">
+                  <div className="pt-2 flex flex-wrap items-center gap-3">
                     <a
                       href="#active-tournaments"
                       className="inline-flex items-center justify-center px-6 py-3 text-sm font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white transition-colors whitespace-nowrap"
                     >
                       Explore Tournaments
                     </a>
+                    {!pwa.isInstalled && (
+                      <button
+                        type="button"
+                        onClick={() => setInstallOpen(true)}
+                        className="inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold rounded-lg border border-white/18 bg-[#0A0C0F]/60 hover:bg-white/[0.08] text-white transition-colors whitespace-nowrap"
+                      >
+                        <Download className="w-4 h-4 text-[#FB923C]" />
+                        Download App
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => setInstallOpen(true)}
+                      onClick={() => void handleShareApp()}
                       className="inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold rounded-lg border border-white/18 bg-[#0A0C0F]/60 hover:bg-white/[0.08] text-white transition-colors whitespace-nowrap"
                     >
-                      <Download className="w-4 h-4 text-[#FB923C]" />
-                      {pwa.isInstalled ? 'Share App Link' : 'Download App'}
+                      <Share2 className="w-4 h-4 text-[#FB923C]" />
+                      Share App
                     </button>
                   </div>
                 </div>
@@ -552,13 +584,23 @@ function ArenaShell() {
             >
               Wallet
             </button>
+            {!pwa.isInstalled && (
+              <button
+                type="button"
+                onClick={() => setInstallOpen(true)}
+                className="inline-flex items-center gap-1.5 text-[#FB923C] hover:text-white transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Download App
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setInstallOpen(true)}
-              className="inline-flex items-center gap-1.5 text-[#FB923C] hover:text-white transition-colors"
+              onClick={() => void handleShareApp()}
+              className="inline-flex items-center gap-1.5 text-slate-300 hover:text-white transition-colors"
             >
-              <Download className="w-3.5 h-3.5" />
-              Download App
+              <Share2 className="w-3.5 h-3.5 text-[#FB923C]" />
+              Share App
             </button>
             <span>© 2026 ROAST KILLAR</span>
           </div>
