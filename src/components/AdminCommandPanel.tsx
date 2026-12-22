@@ -84,6 +84,8 @@ export function AdminCommandPanel({
   const [newQr, setNewQr] = useState<CompressedImage | null>(null);
   const [clearQr, setClearQr] = useState(false);
   const [savingPay, setSavingPay] = useState(false);
+  const [compressingQr, setCompressingQr] = useState(false);
+  const [payFeedback, setPayFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   /* ── Deposit & Withdrawal State ── */
   const [deposits, setDeposits] = useState<DepositRequest[]>([]);
@@ -329,22 +331,39 @@ export function AdminCommandPanel({
   /* ── Handlers: Payment Settings ── */
   async function handleQrUpload(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    setPayFeedback(null);
+    setCompressingQr(true);
     try {
       const compressed = await compressImageFile(file, {
-        maxWidth: 460,
-        maxHeight: 460,
+        maxWidth: 420,
+        maxHeight: 420,
         quality: 0.78,
+        maxDataUrlLength: 195000,
+        backgroundColor: '#FFFFFF',
+        forceJpeg: true,
       });
       setNewQr(compressed);
       setClearQr(false);
     } catch (err) {
-      showToast('err', extractFriendlyError(err, 'Could not process QR code image.'));
+      const msg = extractFriendlyError(err, 'Could not process QR code image.');
+      setPayFeedback({ type: 'err', text: msg });
+      showToast('err', msg);
+    } finally {
+      setCompressingQr(false);
     }
   }
 
   async function handleSavePayment(e: FormEvent) {
     e.preventDefault();
+    setPayFeedback(null);
+    if (!paySettings.upiId.trim() && !newQr && (clearQr || !paySettings.qrMediaId)) {
+      const msg = 'Please upload a QR Code image or enter a Custom UPI ID before saving.';
+      setPayFeedback({ type: 'err', text: msg });
+      showToast('err', msg);
+      return;
+    }
     setSavingPay(true);
     try {
       const updated = await savePaymentSettings(adminUid, {
@@ -359,9 +378,12 @@ export function AdminCommandPanel({
       setPaySettings(updated);
       setNewQr(null);
       setClearQr(false);
-      showToast('ok', 'Payment settings updated.');
+      setPayFeedback({ type: 'ok', text: 'Payment settings saved!' });
+      showToast('ok', 'Payment settings saved!');
     } catch (err) {
-      showToast('err', extractFriendlyError(err, 'Could not save payment settings.'));
+      const msg = extractFriendlyError(err, 'Could not save payment settings.');
+      setPayFeedback({ type: 'err', text: msg });
+      showToast('err', msg);
     } finally {
       setSavingPay(false);
     }
@@ -450,13 +472,14 @@ export function AdminCommandPanel({
         </div>
       </div>
 
-      {/* Inline Toast */}
+      {/* Floating Toast (always visible on mobile & desktop) */}
       {toast && (
         <div
-          className={`px-4 py-3 rounded-xl text-xs font-medium border ${
+          role="status"
+          className={`fixed bottom-5 right-5 z-50 max-w-sm px-4 py-3 rounded-xl text-xs font-semibold border shadow-2xl ${
             toast.type === 'ok'
-              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-              : 'bg-red-500/10 border-red-500/30 text-red-300'
+              ? 'bg-[#12151B] border-emerald-500/50 text-emerald-300'
+              : 'bg-[#12151B] border-red-500/50 text-red-300'
           }`}
         >
           {toast.text}
@@ -1143,7 +1166,7 @@ export function AdminCommandPanel({
             <div className="space-y-3 flex-1">
               <label className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg bg-[#181C24] hover:bg-[#1F242E] border border-white/12 text-white cursor-pointer">
                 <Upload className="w-3.5 h-3.5 text-[#FB923C]" />
-                Upload / Replace QR Code
+                {compressingQr ? 'Compressing QR...' : 'Upload / Replace QR Code'}
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
@@ -1151,6 +1174,11 @@ export function AdminCommandPanel({
                   className="sr-only"
                 />
               </label>
+              {newQr && (
+                <p className="text-xs text-emerald-400 font-medium">
+                  QR ready to save ({Math.round(newQr.sizeBytes / 1024)} KB compressed)
+                </p>
+              )}
               {(paySettings.qrMediaId || newQr) && (
                 <div>
                   <button
@@ -1158,6 +1186,7 @@ export function AdminCommandPanel({
                     onClick={() => {
                       setNewQr(null);
                       setClearQr(true);
+                      setPayFeedback(null);
                     }}
                     className="text-xs text-red-400 hover:underline"
                   >
@@ -1166,8 +1195,8 @@ export function AdminCommandPanel({
                 </div>
               )}
               <p className="text-xs text-slate-400">
-                Supports PNG, JPG, or WebP. Automatically compressed for fast loading inside the
-                player Deposit modal.
+                Supports PNG, JPG, or WebP. Automatically resized on a white background and
+                compressed under 200 KB for reliable saving and fast scanning.
               </p>
             </div>
           </div>
@@ -1219,9 +1248,22 @@ export function AdminCommandPanel({
             />
           </div>
 
+          {payFeedback && (
+            <div
+              role="alert"
+              className={`px-4 py-3 rounded-xl text-xs font-medium border break-words ${
+                payFeedback.type === 'ok'
+                  ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
+                  : 'bg-red-500/10 border-red-500/35 text-red-300'
+              }`}
+            >
+              {payFeedback.text}
+            </div>
+          )}
+
           <button
             type="submit"
-            disabled={savingPay}
+            disabled={savingPay || compressingQr}
             className="px-6 py-2.5 text-sm font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-60 text-white"
           >
             {savingPay ? 'Saving...' : 'Save Payment Settings'}

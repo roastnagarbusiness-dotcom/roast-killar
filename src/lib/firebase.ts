@@ -71,9 +71,9 @@ export function extractFriendlyError(err: unknown, fallback = 'Something went wr
     const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
     if (parsed.error) {
       if (parsed.error.toLowerCase().includes('permission')) {
-        return 'Permission denied for this action. Verify your sign-in status or role.';
+        return `Permission denied on ${parsed.path || 'database'}: ${parsed.error}. Make sure you are signed in with the verified Admin Google account.`;
       }
-      return parsed.error;
+      return `${parsed.error}${parsed.path ? ` (${parsed.path})` : ''}`;
     }
   } catch {
     // Plain error message

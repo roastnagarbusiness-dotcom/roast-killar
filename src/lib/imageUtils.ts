@@ -6,24 +6,39 @@ export interface CompressedImage {
   sizeBytes: number;
 }
 
+export interface CompressOptions {
+  maxWidth?: number;
+  maxHeight?: number;
+  quality?: number;
+  maxDataUrlLength?: number;
+  backgroundColor?: string;
+  forceJpeg?: boolean;
+}
+
 /**
- * Resizes and compresses an uploaded image file so it fits comfortably
- * inside an isolated Firestore media document (< 300 KB).
+ * Resizes and compresses an uploaded image file into a compact base64 Data URL
+ * strictly under maxDataUrlLength (defaults to 200 KB) so Firestore saves succeed reliably.
  */
 export async function compressImageFile(
   file: File,
-  options: { maxWidth?: number; maxHeight?: number; quality?: number } = {}
+  options: CompressOptions = {}
 ): Promise<CompressedImage> {
   if (!file.type.startsWith('image/')) {
     throw new Error('Please select a valid image file (PNG, JPG, or WebP).');
   }
-  if (file.size > 12 * 1024 * 1024) {
-    throw new Error('Image is too large. Please choose a file smaller than 12 MB.');
+  if (file.size > 15 * 1024 * 1024) {
+    throw new Error('Image is too large. Please choose a file smaller than 15 MB.');
   }
 
   const maxWidth = options.maxWidth ?? 900;
   const maxHeight = options.maxHeight ?? 900;
-  const initialQuality = options.quality ?? 0.72;
+  const initialQuality = options.quality ?? 0.78;
+  const targetMaxLen = Math.min(
+    options.maxDataUrlLength ?? 200000,
+    FIELD_LIMITS.MEDIA_DATA_URL_MAX
+  );
+  const bgColor = options.backgroundColor ?? '#0A0C0F';
+  const forceJpeg = options.forceJpeg ?? true;
 
   const dataUrlInput = await readFileAsDataUrl(file);
   const image = await loadImage(dataUrlInput);
@@ -34,48 +49,48 @@ export async function compressImageFile(
   width = Math.max(1, Math.round(width * scale));
   height = Math.max(1, Math.round(height * scale));
 
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Could not process image in this browser.');
-  }
+  const renderAt = (w: number, h: number, mime: AllowedMimeType, q: number): string => {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(w));
+    canvas.height = Math.max(1, Math.round(h));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Could not process image in this browser.');
+    }
+    ctx.fillStyle = bgColor;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL(mime, q);
+  };
 
-  ctx.fillStyle = '#0A0C0F';
-  ctx.fillRect(0, 0, width, height);
-  ctx.drawImage(image, 0, 0, width, height);
+  let mimeType: AllowedMimeType =
+    !forceJpeg && file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+  let resultUrl = renderAt(width, height, mimeType, initialQuality);
 
-  // Use image/jpeg for compact compression (or png for very crisp QR codes if small enough)
-  let mimeType: AllowedMimeType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-  let resultUrl = canvas.toDataURL(mimeType, initialQuality);
-
-  if (resultUrl.length > FIELD_LIMITS.MEDIA_DATA_URL_MAX * 0.85) {
+  // Step down JPEG quality iteratively until under targetMaxLen
+  if (resultUrl.length > targetMaxLen) {
     mimeType = 'image/jpeg';
-    let q = initialQuality;
-    while (resultUrl.length > FIELD_LIMITS.MEDIA_DATA_URL_MAX * 0.85 && q >= 0.35) {
-      resultUrl = canvas.toDataURL(mimeType, q);
-      q -= 0.1;
+    const qualities = [0.72, 0.62, 0.52, 0.42, 0.34];
+    for (const q of qualities) {
+      resultUrl = renderAt(width, height, mimeType, q);
+      if (resultUrl.length <= targetMaxLen) break;
     }
   }
 
-  if (resultUrl.length > FIELD_LIMITS.MEDIA_DATA_URL_MAX * 0.92) {
-    // Second resize pass
-    const reducedCanvas = document.createElement('canvas');
-    reducedCanvas.width = Math.max(1, Math.round(width * 0.65));
-    reducedCanvas.height = Math.max(1, Math.round(height * 0.65));
-    const rctx = reducedCanvas.getContext('2d');
-    if (rctx) {
-      rctx.fillStyle = '#0A0C0F';
-      rctx.fillRect(0, 0, reducedCanvas.width, reducedCanvas.height);
-      rctx.drawImage(image, 0, 0, reducedCanvas.width, reducedCanvas.height);
-      mimeType = 'image/jpeg';
-      resultUrl = reducedCanvas.toDataURL(mimeType, 0.58);
-    }
+  // If still above limit, progressively downscale dimensions
+  const dimensionFactors = [0.75, 0.55, 0.4];
+  for (const factor of dimensionFactors) {
+    if (resultUrl.length <= targetMaxLen) break;
+    mimeType = 'image/jpeg';
+    resultUrl = renderAt(width * factor, height * factor, mimeType, 0.55);
   }
 
-  if (resultUrl.length > FIELD_LIMITS.MEDIA_DATA_URL_MAX) {
-    throw new Error('Compressed image still exceeds size limit. Please upload a smaller screenshot.');
+  if (resultUrl.length > targetMaxLen) {
+    throw new Error(
+      `Compressed image is ${Math.round(resultUrl.length / 1024)} KB (limit is ${Math.round(
+        targetMaxLen / 1024
+      )} KB). Please crop or upload a smaller image.`
+    );
   }
 
   return {

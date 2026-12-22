@@ -117,7 +117,14 @@ export async function fetchPaymentSettings(): Promise<PaymentSettings> {
     if (!snap.exists()) {
       return { upiId: '', payeeName: '', instructions: '', qrMediaId: '', updatedAt: null };
     }
-    return snap.data() as PaymentSettings;
+    const raw = snap.data() as Partial<PaymentSettings>;
+    return {
+      upiId: typeof raw.upiId === 'string' ? raw.upiId : '',
+      payeeName: typeof raw.payeeName === 'string' ? raw.payeeName : '',
+      instructions: typeof raw.instructions === 'string' ? raw.instructions : '',
+      qrMediaId: typeof raw.qrMediaId === 'string' ? raw.qrMediaId : '',
+      updatedAt: raw.updatedAt ?? null,
+    };
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, path);
   }
@@ -140,6 +147,9 @@ export async function saveMediaAsset(
   mimeType: AllowedMimeType,
   dataUrl: string
 ): Promise<string> {
+  if (dataUrl.length > FIELD_LIMITS.MEDIA_DATA_URL_MAX) {
+    throw new Error('Image exceeds maximum allowed size (under 200 KB recommended).');
+  }
   const mediaId = makeSafeId(purpose.slice(0, 6));
   const path = `media/${mediaId}`;
   try {
@@ -147,7 +157,7 @@ export async function saveMediaAsset(
       ownerId,
       purpose,
       mimeType,
-      dataUrl: dataUrl.slice(0, FIELD_LIMITS.MEDIA_DATA_URL_MAX),
+      dataUrl,
       createdAt: serverTimestamp(),
     });
     return mediaId;
@@ -169,22 +179,57 @@ export async function savePaymentSettings(
   }
 ): Promise<PaymentSettings> {
   const path = 'settings/payment';
+  if (!adminUid) {
+    throw new Error('You must be signed in as Admin to save payment settings.');
+  }
   try {
-    let qrMediaId = input.clearQr ? '' : input.existingQrMediaId;
+    let qrMediaId = input.clearQr ? '' : String(input.existingQrMediaId || '').slice(0, 128);
+    const batch = writeBatch(db);
+
     if (input.newQrDataUrl && input.newQrMimeType) {
-      qrMediaId = await saveMediaAsset(adminUid, 'payment_qr', input.newQrMimeType, input.newQrDataUrl);
+      if (input.newQrDataUrl.length > FIELD_LIMITS.MEDIA_DATA_URL_MAX) {
+        throw new Error(
+          `QR image is too large (${Math.round(input.newQrDataUrl.length / 1024)} KB). Please use an image under 200 KB.`
+        );
+      }
+      qrMediaId = makeSafeId('payqr');
+      batch.set(doc(db, 'media', qrMediaId), {
+        ownerId: adminUid,
+        purpose: 'payment_qr' as MediaPurpose,
+        mimeType: input.newQrMimeType,
+        dataUrl: input.newQrDataUrl,
+        createdAt: serverTimestamp(),
+      });
     }
-    const payload = {
-      upiId: input.upiId.trim().slice(0, FIELD_LIMITS.UPI_ID_MAX),
-      payeeName: input.payeeName.trim().slice(0, FIELD_LIMITS.PAYEE_NAME_MAX),
-      instructions: input.instructions.trim().slice(0, FIELD_LIMITS.INSTRUCTIONS_MAX),
+
+    const cleanUpi = String(input.upiId || '').trim().slice(0, FIELD_LIMITS.UPI_ID_MAX);
+    const cleanPayee = String(input.payeeName || '').trim().slice(0, FIELD_LIMITS.PAYEE_NAME_MAX);
+    const cleanNote = String(input.instructions || '').trim().slice(0, FIELD_LIMITS.INSTRUCTIONS_MAX);
+
+    batch.set(doc(db, 'settings', 'payment'), {
+      upiId: cleanUpi,
+      payeeName: cleanPayee,
+      instructions: cleanNote,
       qrMediaId,
       updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+
+    return {
+      upiId: cleanUpi,
+      payeeName: cleanPayee,
+      instructions: cleanNote,
+      qrMediaId,
+      updatedAt: Timestamp.now(),
     };
-    await setDoc(doc(db, 'settings', 'payment'), payload);
-    const saved = await getDoc(doc(db, 'settings', 'payment'));
-    return saved.data() as PaymentSettings;
   } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('too large') || err.message.includes('signed in as Admin'))
+    ) {
+      throw err;
+    }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
