@@ -1,0 +1,950 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { User } from 'firebase/auth';
+import {
+  AllowedMimeType,
+  BUILT_IN_BANNERS,
+  DEFAULT_MATCH_RULES,
+  DepositRequest,
+  FIELD_LIMITS,
+  LeaderboardEntry,
+  MediaAsset,
+  MediaPurpose,
+  PaymentSettings,
+  REGEX_PATTERNS,
+  Registration,
+  RoomCredentials,
+  Tournament,
+  TournamentMode,
+  TournamentStatus,
+  UserProfile,
+  WalletTransaction,
+  WithdrawalRequest,
+} from '../types';
+import { db, handleFirestoreError, OperationType } from './firebase';
+import { makeSafeId } from './formatters';
+
+export async function ensureUserProfile(user: User): Promise<UserProfile> {
+  const path = `users/${user.uid}`;
+  const ref = doc(db, 'users', user.uid);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      return snap.data() as UserProfile;
+    }
+    const cleanName = (user.displayName || user.email?.split('@')[0] || 'Player')
+      .trim()
+      .slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX);
+    const payload = {
+      uid: user.uid,
+      displayName: cleanName,
+      email: (user.email || '').trim().slice(0, 180),
+      ffUid: '',
+      ffIgn: '',
+      savedUpiId: '',
+      walletBalance: 0,
+      totalWinnings: 0,
+      matchesPlayed: 0,
+      role: 'player' as const,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(ref, payload);
+    const created = await getDoc(ref);
+    return created.data() as UserProfile;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function checkIsAdmin(): Promise<boolean> {
+  try {
+    await getDoc(doc(db, 'system', 'adminCheck'));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function updatePlayerProfile(
+  uid: string,
+  updates: { displayName: string; ffUid: string; ffIgn: string; savedUpiId: string }
+): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      displayName: updates.displayName.trim().slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX),
+      ffUid: updates.ffUid.trim().replace(/[^0-9]/g, '').slice(0, FIELD_LIMITS.FF_UID_MAX),
+      ffIgn: updates.ffIgn.trim().slice(0, FIELD_LIMITS.FF_IGN_MAX),
+      savedUpiId: updates.savedUpiId.trim().slice(0, FIELD_LIMITS.UPI_ID_MAX),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function fetchTournaments(): Promise<Tournament[]> {
+  const path = 'tournaments';
+  try {
+    const q = query(collection(db, path), orderBy('startTime', 'desc'), limit(60));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Tournament, 'id'>) }));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function fetchPaymentSettings(): Promise<PaymentSettings> {
+  const path = 'settings/payment';
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'payment'));
+    if (!snap.exists()) {
+      return { upiId: '', payeeName: '', instructions: '', qrMediaId: '', updatedAt: null };
+    }
+    return snap.data() as PaymentSettings;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+export async function fetchMediaAsset(mediaId: string): Promise<MediaAsset | null> {
+  if (!mediaId) return null;
+  const path = `media/${mediaId}`;
+  try {
+    const snap = await getDoc(doc(db, 'media', mediaId));
+    return snap.exists() ? (snap.data() as MediaAsset) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveMediaAsset(
+  ownerId: string,
+  purpose: MediaPurpose,
+  mimeType: AllowedMimeType,
+  dataUrl: string
+): Promise<string> {
+  const mediaId = makeSafeId(purpose.slice(0, 6));
+  const path = `media/${mediaId}`;
+  try {
+    await setDoc(doc(db, 'media', mediaId), {
+      ownerId,
+      purpose,
+      mimeType,
+      dataUrl: dataUrl.slice(0, FIELD_LIMITS.MEDIA_DATA_URL_MAX),
+      createdAt: serverTimestamp(),
+    });
+    return mediaId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function savePaymentSettings(
+  adminUid: string,
+  input: {
+    upiId: string;
+    payeeName: string;
+    instructions: string;
+    existingQrMediaId: string;
+    newQrDataUrl?: string;
+    newQrMimeType?: AllowedMimeType;
+    clearQr?: boolean;
+  }
+): Promise<PaymentSettings> {
+  const path = 'settings/payment';
+  try {
+    let qrMediaId = input.clearQr ? '' : input.existingQrMediaId;
+    if (input.newQrDataUrl && input.newQrMimeType) {
+      qrMediaId = await saveMediaAsset(adminUid, 'payment_qr', input.newQrMimeType, input.newQrDataUrl);
+    }
+    const payload = {
+      upiId: input.upiId.trim().slice(0, FIELD_LIMITS.UPI_ID_MAX),
+      payeeName: input.payeeName.trim().slice(0, FIELD_LIMITS.PAYEE_NAME_MAX),
+      instructions: input.instructions.trim().slice(0, FIELD_LIMITS.INSTRUCTIONS_MAX),
+      qrMediaId,
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(doc(db, 'settings', 'payment'), payload);
+    const saved = await getDoc(doc(db, 'settings', 'payment'));
+    return saved.data() as PaymentSettings;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export interface CreateTournamentInput {
+  title: string;
+  mapName: string;
+  mode: TournamentMode;
+  thumbnailUrl: string;
+  uploadedThumbnail?: { dataUrl: string; mimeType: AllowedMimeType } | null;
+  startTimeDate: Date;
+  entryFee: number;
+  prizePool: number;
+  perKillPrize: number;
+  totalSlots: number;
+  rules: string;
+  roomId?: string;
+  roomPassword?: string;
+}
+
+export async function createTournament(
+  adminUid: string,
+  input: CreateTournamentInput
+): Promise<string> {
+  const tid = makeSafeId('match');
+  const path = `tournaments/${tid}`;
+  try {
+    let thumbnailMediaId = '';
+    let thumbnailUrl = input.thumbnailUrl.trim().slice(0, 300);
+
+    if (input.uploadedThumbnail) {
+      thumbnailMediaId = await saveMediaAsset(
+        adminUid,
+        'tournament_thumbnail',
+        input.uploadedThumbnail.mimeType,
+        input.uploadedThumbnail.dataUrl
+      );
+      thumbnailUrl = '';
+    }
+
+    const hasCreds = Boolean(input.roomId?.trim() || input.roomPassword?.trim());
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'tournaments', tid), {
+      title: input.title.trim().slice(0, FIELD_LIMITS.TOURNAMENT_TITLE_MAX),
+      mapName: input.mapName.trim().slice(0, FIELD_LIMITS.MAP_NAME_MAX),
+      mode: input.mode,
+      thumbnailUrl,
+      thumbnailMediaId,
+      startTime: Timestamp.fromDate(input.startTimeDate),
+      entryFee: Math.max(0, Math.round(input.entryFee)),
+      prizePool: Math.max(0, Math.round(input.prizePool)),
+      perKillPrize: Math.max(0, Math.round(input.perKillPrize)),
+      totalSlots: Math.min(FIELD_LIMITS.MAX_SLOTS, Math.max(FIELD_LIMITS.MIN_SLOTS, Math.round(input.totalSlots))),
+      filledSlots: 0,
+      rules: input.rules.trim().slice(0, FIELD_LIMITS.RULES_MAX) || DEFAULT_MATCH_RULES,
+      roomReleased: hasCreds,
+      status: 'upcoming' as TournamentStatus,
+      winnerIgn: '',
+      winnerPrize: 0,
+      createdBy: adminUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    if (hasCreds) {
+      batch.set(doc(db, 'tournaments', tid, 'roomCredentials', 'info'), {
+        roomId: (input.roomId || '').trim().slice(0, FIELD_LIMITS.ROOM_ID_MAX),
+        roomPassword: (input.roomPassword || '').trim().slice(0, FIELD_LIMITS.ROOM_PASS_MAX),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+    return tid;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateTournamentStatus(
+  tournamentId: string,
+  status: TournamentStatus
+): Promise<void> {
+  const path = `tournaments/${tournamentId}`;
+  try {
+    await updateDoc(doc(db, 'tournaments', tournamentId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteTournament(tournamentId: string): Promise<void> {
+  const path = `tournaments/${tournamentId}`;
+  try {
+    await deleteDoc(doc(db, 'tournaments', tournamentId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function saveRoomCredentials(
+  tournamentId: string,
+  roomId: string,
+  roomPassword: string
+): Promise<void> {
+  const path = `tournaments/${tournamentId}/roomCredentials/info`;
+  try {
+    const cleanId = roomId.trim().slice(0, FIELD_LIMITS.ROOM_ID_MAX);
+    const cleanPass = roomPassword.trim().slice(0, FIELD_LIMITS.ROOM_PASS_MAX);
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'tournaments', tournamentId, 'roomCredentials', 'info'), {
+      roomId: cleanId,
+      roomPassword: cleanPass,
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'tournaments', tournamentId), {
+      roomReleased: Boolean(cleanId && cleanPass),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchRoomCredentials(
+  tournamentId: string
+): Promise<{ status: 'ok'; data: RoomCredentials } | { status: 'missing' } | { status: 'locked' }> {
+  try {
+    const snap = await getDoc(doc(db, 'tournaments', tournamentId, 'roomCredentials', 'info'));
+    if (!snap.exists()) {
+      return { status: 'missing' };
+    }
+    return { status: 'ok', data: snap.data() as RoomCredentials };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+    if (msg.includes('permission') || msg.includes('insufficient')) {
+      return { status: 'locked' };
+    }
+    return { status: 'missing' };
+  }
+}
+
+export async function fetchPlayerRegistration(
+  tournamentId: string,
+  userId: string
+): Promise<Registration | null> {
+  try {
+    const snap = await getDoc(doc(db, 'tournaments', tournamentId, 'registrations', userId));
+    return snap.exists() ? (snap.data() as Registration) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchTournamentRegistrations(tournamentId: string): Promise<Registration[]> {
+  const path = `tournaments/${tournamentId}/registrations`;
+  try {
+    const q = query(collection(db, path), orderBy('slotNumber', 'asc'), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as Registration);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function fetchTournamentLeaderboard(tournamentId: string): Promise<LeaderboardEntry[]> {
+  const path = `tournaments/${tournamentId}/leaderboard`;
+  try {
+    const q = query(collection(db, path), orderBy('rank', 'asc'), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<LeaderboardEntry, 'id'>) }));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function joinTournamentAtomic(
+  userProfile: UserProfile,
+  tournamentId: string,
+  ffUid: string,
+  ffIgn: string
+): Promise<{ slotNumber: number }> {
+  const cleanUid = ffUid.trim();
+  const cleanIgn = ffIgn.trim();
+  if (!REGEX_PATTERNS.FF_UID.test(cleanUid) || cleanUid.length < FIELD_LIMITS.FF_UID_MIN) {
+    throw new Error('Enter a valid numeric Free Fire UID (5–20 digits).');
+  }
+  if (cleanIgn.length < FIELD_LIMITS.FF_IGN_MIN) {
+    throw new Error('Enter your In-Game Name (at least 2 characters).');
+  }
+
+  const txId = makeSafeId('join');
+  const tRef = doc(db, 'tournaments', tournamentId);
+  const uRef = doc(db, 'users', userProfile.uid);
+  const regRef = doc(db, 'tournaments', tournamentId, 'registrations', userProfile.uid);
+  const ledgerRef = doc(db, 'walletTransactions', txId);
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const [tSnap, uSnap, regSnap] = await Promise.all([
+        tx.get(tRef),
+        tx.get(uRef),
+        tx.get(regRef),
+      ]);
+
+      if (!tSnap.exists()) throw new Error('This tournament no longer exists.');
+      if (!uSnap.exists()) throw new Error('Player wallet profile not found.');
+      if (regSnap.exists()) throw new Error('You have already joined this tournament.');
+
+      const tData = tSnap.data() as Omit<Tournament, 'id'>;
+      const uData = uSnap.data() as UserProfile;
+
+      if (tData.status !== 'upcoming') {
+        throw new Error('Registration is closed for this tournament.');
+      }
+      if (tData.filledSlots >= tData.totalSlots) {
+        throw new Error('All slots for this match are full.');
+      }
+      if (uData.walletBalance < tData.entryFee) {
+        throw new Error('Insufficient coins in your wallet. Please add coins first.');
+      }
+
+      const nextSlot = tData.filledSlots + 1;
+
+      tx.set(ledgerRef, {
+        userId: userProfile.uid,
+        type: 'entry_fee',
+        amount: tData.entryFee,
+        direction: 'debit',
+        label: `Match Entry: ${tData.title}`.slice(0, 140),
+        tournamentId,
+        refId: tournamentId,
+        createdAt: serverTimestamp(),
+      });
+
+      tx.set(regRef, {
+        tournamentId,
+        userId: userProfile.uid,
+        playerName: uData.displayName.slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX),
+        ffUid: cleanUid.slice(0, FIELD_LIMITS.FF_UID_MAX),
+        ffIgn: cleanIgn.slice(0, FIELD_LIMITS.FF_IGN_MAX),
+        slotNumber: nextSlot,
+        entryPaid: tData.entryFee,
+        kills: 0,
+        rank: 0,
+        rankPrize: 0,
+        totalPrize: 0,
+        payoutStatus: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.update(tRef, {
+        filledSlots: nextSlot,
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.update(uRef, {
+        walletBalance: uData.walletBalance - tData.entryFee,
+        matchesPlayed: uData.matchesPlayed + 1,
+        lastTxId: txId,
+        updatedAt: serverTimestamp(),
+      });
+
+      return { slotNumber: nextSlot };
+    });
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('Insufficient') ||
+        err.message.includes('already joined') ||
+        err.message.includes('full') ||
+        err.message.includes('closed') ||
+        err.message.includes('no longer exists'))
+    ) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.WRITE, `tournaments/${tournamentId}/registrations/${userProfile.uid}`);
+  }
+}
+
+export async function submitDepositRequest(
+  userProfile: UserProfile,
+  amount: number,
+  utr: string,
+  screenshotDataUrl: string,
+  screenshotMimeType: AllowedMimeType
+): Promise<string> {
+  const cleanAmount = Math.round(amount);
+  const cleanUtr = utr.trim();
+  if (cleanAmount < FIELD_LIMITS.DEPOSIT_MIN || cleanAmount > FIELD_LIMITS.DEPOSIT_MAX) {
+    throw new Error(`Deposit amount must be between ${FIELD_LIMITS.DEPOSIT_MIN} and ${FIELD_LIMITS.DEPOSIT_MAX} coins.`);
+  }
+  if (!REGEX_PATTERNS.UTR_12.test(cleanUtr)) {
+    throw new Error('UTR / Transaction ID must be exactly 12 numeric digits.');
+  }
+  if (!screenshotDataUrl) {
+    throw new Error('Please upload your payment screenshot.');
+  }
+
+  const mediaId = makeSafeId('proof');
+  const depositId = makeSafeId('dep');
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'media', mediaId), {
+      ownerId: userProfile.uid,
+      purpose: 'deposit_screenshot',
+      mimeType: screenshotMimeType,
+      dataUrl: screenshotDataUrl.slice(0, FIELD_LIMITS.MEDIA_DATA_URL_MAX),
+      createdAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'deposits', depositId), {
+      userId: userProfile.uid,
+      playerName: userProfile.displayName.slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX),
+      playerEmail: userProfile.email.slice(0, 180),
+      amount: cleanAmount,
+      utr: cleanUtr,
+      screenshotMediaId: mediaId,
+      status: 'pending',
+      adminNote: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return depositId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `deposits/${depositId}`);
+  }
+}
+
+export async function submitWithdrawalRequest(
+  userProfile: UserProfile,
+  amount: number,
+  upiId: string
+): Promise<string> {
+  const cleanAmount = Math.round(amount);
+  const cleanUpi = upiId.trim().slice(0, FIELD_LIMITS.UPI_ID_MAX);
+  if (cleanAmount < FIELD_LIMITS.WITHDRAW_MIN || cleanAmount > FIELD_LIMITS.WITHDRAW_MAX) {
+    throw new Error(`Withdrawal amount must be between ₹${FIELD_LIMITS.WITHDRAW_MIN} and ₹${FIELD_LIMITS.WITHDRAW_MAX}.`);
+  }
+  if (cleanUpi.length < FIELD_LIMITS.UPI_ID_MIN || !cleanUpi.includes('@')) {
+    throw new Error('Please enter a valid UPI ID (e.g., name@upi).');
+  }
+
+  const withdrawalId = makeSafeId('wd');
+  const holdTxId = makeSafeId('hold');
+  const uRef = doc(db, 'users', userProfile.uid);
+  const wRef = doc(db, 'withdrawals', withdrawalId);
+  const txRef = doc(db, 'walletTransactions', holdTxId);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const uSnap = await tx.get(uRef);
+      if (!uSnap.exists()) throw new Error('User profile not found.');
+      const uData = uSnap.data() as UserProfile;
+      if (uData.walletBalance < cleanAmount) {
+        throw new Error('Insufficient coin balance for this withdrawal.');
+      }
+
+      tx.set(txRef, {
+        userId: userProfile.uid,
+        type: 'withdrawal_hold',
+        amount: cleanAmount,
+        direction: 'debit',
+        label: `Withdrawal Request (${cleanUpi})`.slice(0, 140),
+        tournamentId: '',
+        refId: withdrawalId,
+        createdAt: serverTimestamp(),
+      });
+
+      tx.set(wRef, {
+        userId: userProfile.uid,
+        playerName: uData.displayName.slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX),
+        playerEmail: uData.email.slice(0, 180),
+        amount: cleanAmount,
+        upiId: cleanUpi,
+        status: 'pending',
+        adminNote: '',
+        holdTxId,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.update(uRef, {
+        walletBalance: uData.walletBalance - cleanAmount,
+        matchesPlayed: uData.matchesPlayed,
+        lastTxId: holdTxId,
+        updatedAt: serverTimestamp(),
+      });
+    });
+    return withdrawalId;
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('Insufficient')) throw err;
+    handleFirestoreError(err, OperationType.CREATE, `withdrawals/${withdrawalId}`);
+  }
+}
+
+export async function approveDepositAtomic(deposit: DepositRequest, note = ''): Promise<void> {
+  const depRef = doc(db, 'deposits', deposit.id);
+  const uRef = doc(db, 'users', deposit.userId);
+  const txId = makeSafeId('cr');
+  const txRef = doc(db, 'walletTransactions', txId);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const [depSnap, uSnap] = await Promise.all([tx.get(depRef), tx.get(uRef)]);
+      if (!depSnap.exists()) throw new Error('Deposit request not found.');
+      if (!uSnap.exists()) throw new Error('Player wallet not found.');
+      const dData = depSnap.data() as DepositRequest;
+      const uData = uSnap.data() as UserProfile;
+      if (dData.status !== 'pending') {
+        throw new Error('This deposit request has already been processed.');
+      }
+
+      tx.update(depRef, {
+        status: 'approved',
+        adminNote: note.trim().slice(0, FIELD_LIMITS.ADMIN_NOTE_MAX),
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.update(uRef, {
+        walletBalance: uData.walletBalance + dData.amount,
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(txRef, {
+        userId: dData.userId,
+        type: 'deposit',
+        amount: dData.amount,
+        direction: 'credit',
+        label: `Deposit Approved · UTR ${dData.utr}`.slice(0, 140),
+        tournamentId: '',
+        refId: deposit.id,
+        createdAt: serverTimestamp(),
+      });
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `deposits/${deposit.id}`);
+  }
+}
+
+export async function rejectDepositAtomic(deposit: DepositRequest, note = ''): Promise<void> {
+  const depRef = doc(db, 'deposits', deposit.id);
+  try {
+    await updateDoc(depRef, {
+      status: 'rejected',
+      adminNote: note.trim().slice(0, FIELD_LIMITS.ADMIN_NOTE_MAX),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `deposits/${deposit.id}`);
+  }
+}
+
+export async function approveWithdrawalAtomic(withdrawal: WithdrawalRequest, note = ''): Promise<void> {
+  const wRef = doc(db, 'withdrawals', withdrawal.id);
+  try {
+    await updateDoc(wRef, {
+      status: 'approved',
+      adminNote: note.trim().slice(0, FIELD_LIMITS.ADMIN_NOTE_MAX),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `withdrawals/${withdrawal.id}`);
+  }
+}
+
+export async function rejectWithdrawalAtomic(withdrawal: WithdrawalRequest, note = ''): Promise<void> {
+  const wRef = doc(db, 'withdrawals', withdrawal.id);
+  const uRef = doc(db, 'users', withdrawal.userId);
+  const txId = makeSafeId('rfnd');
+  const txRef = doc(db, 'walletTransactions', txId);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const [wSnap, uSnap] = await Promise.all([tx.get(wRef), tx.get(uRef)]);
+      if (!wSnap.exists()) throw new Error('Withdrawal request not found.');
+      if (!uSnap.exists()) throw new Error('Player wallet not found.');
+      const wData = wSnap.data() as WithdrawalRequest;
+      const uData = uSnap.data() as UserProfile;
+      if (wData.status !== 'pending') {
+        throw new Error('This withdrawal request has already been processed.');
+      }
+
+      tx.update(wRef, {
+        status: 'rejected',
+        adminNote: note.trim().slice(0, FIELD_LIMITS.ADMIN_NOTE_MAX),
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.update(uRef, {
+        walletBalance: uData.walletBalance + wData.amount,
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(txRef, {
+        userId: wData.userId,
+        type: 'withdrawal_refund',
+        amount: wData.amount,
+        direction: 'credit',
+        label: `Withdrawal Refunded (${note.trim() || 'Rejected'})`.slice(0, 140),
+        tournamentId: '',
+        refId: withdrawal.id,
+        createdAt: serverTimestamp(),
+      });
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `withdrawals/${withdrawal.id}`);
+  }
+}
+
+export interface ResultDistributionRow {
+  registration: Registration;
+  kills: number;
+  rank: number;
+  rankPrize: number;
+}
+
+export async function distributeMatchResultsAtomic(
+  tournament: Tournament,
+  rows: ResultDistributionRow[]
+): Promise<void> {
+  const tRef = doc(db, 'tournaments', tournament.id);
+  try {
+    await runTransaction(db, async (tx) => {
+      const userRefs = rows.map((r) => doc(db, 'users', r.registration.userId));
+      const userSnaps = await Promise.all(userRefs.map((ref) => tx.get(ref)));
+
+      let topIgn = '';
+      let topPrize = -1;
+      let bestRank = 9999;
+
+      rows.forEach((row, idx) => {
+        const cleanKills = Math.max(0, Math.round(row.kills));
+        const cleanRank = Math.max(0, Math.round(row.rank));
+        const cleanRankPrize = Math.max(0, Math.round(row.rankPrize));
+        const totalPrize = cleanKills * tournament.perKillPrize + cleanRankPrize;
+        const payoutStatus = totalPrize > 0 ? 'paid' : 'no_prize';
+
+        if (
+          (cleanRank > 0 && cleanRank < bestRank) ||
+          (cleanRank === bestRank && totalPrize > topPrize) ||
+          (bestRank === 9999 && totalPrize > topPrize)
+        ) {
+          if (cleanRank > 0) bestRank = cleanRank;
+          topPrize = totalPrize;
+          topIgn = row.registration.ffIgn;
+        }
+
+        const regRef = doc(db, 'tournaments', tournament.id, 'registrations', row.registration.userId);
+        tx.update(regRef, {
+          kills: cleanKills,
+          rank: cleanRank,
+          rankPrize: cleanRankPrize,
+          totalPrize,
+          payoutStatus,
+          updatedAt: serverTimestamp(),
+        });
+
+        const lbRef = doc(db, 'tournaments', tournament.id, 'leaderboard', row.registration.userId);
+        tx.set(lbRef, {
+          tournamentId: tournament.id,
+          ffIgn: row.registration.ffIgn.slice(0, FIELD_LIMITS.FF_IGN_MAX),
+          kills: cleanKills,
+          rank: cleanRank > 0 ? cleanRank : idx + 1,
+          prizeWon: totalPrize,
+          createdAt: serverTimestamp(),
+        });
+
+        if (totalPrize > 0 && userSnaps[idx].exists()) {
+          const uData = userSnaps[idx].data() as UserProfile;
+          const uRef = userRefs[idx];
+          tx.update(uRef, {
+            walletBalance: uData.walletBalance + totalPrize,
+            totalWinnings: uData.totalWinnings + totalPrize,
+            updatedAt: serverTimestamp(),
+          });
+
+          const txId = makeSafeId('win');
+          tx.set(doc(db, 'walletTransactions', txId), {
+            userId: row.registration.userId,
+            type: 'prize_win',
+            amount: totalPrize,
+            direction: 'credit',
+            label: `Prize: ${tournament.title} (${cleanKills} Kills)`.slice(0, 140),
+            tournamentId: tournament.id,
+            refId: tournament.id,
+            createdAt: serverTimestamp(),
+          });
+        }
+      });
+
+      tx.update(tRef, {
+        status: 'completed',
+        winnerIgn: topIgn.slice(0, FIELD_LIMITS.FF_IGN_MAX),
+        winnerPrize: Math.max(0, topPrize),
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `tournaments/${tournament.id}`);
+  }
+}
+
+export async function fetchWalletTransactions(uid: string): Promise<WalletTransaction[]> {
+  const path = 'walletTransactions';
+  try {
+    const q = query(
+      collection(db, path),
+      where('userId', '==', uid),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<WalletTransaction, 'id'>) }))
+      .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function fetchUserDeposits(uid: string): Promise<DepositRequest[]> {
+  const path = 'deposits';
+  try {
+    const q = query(collection(db, path), where('userId', '==', uid), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<DepositRequest, 'id'>) }))
+      .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function fetchUserWithdrawals(uid: string): Promise<WithdrawalRequest[]> {
+  const path = 'withdrawals';
+  try {
+    const q = query(collection(db, path), where('userId', '==', uid), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<WithdrawalRequest, 'id'>) }))
+      .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function fetchAllDeposits(): Promise<DepositRequest[]> {
+  const path = 'deposits';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DepositRequest, 'id'>) }));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function fetchAllWithdrawals(): Promise<WithdrawalRequest[]> {
+  const path = 'withdrawals';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WithdrawalRequest, 'id'>) }));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function seedStarterTournaments(adminUid: string): Promise<void> {
+  const now = Date.now();
+  const starters: Array<{
+    title: string;
+    mapName: string;
+    mode: TournamentMode;
+    bannerIdx: number;
+    offsetHours: number;
+    entryFee: number;
+    prizePool: number;
+    perKillPrize: number;
+    totalSlots: number;
+  }> = [
+    {
+      title: 'Bermuda Night Drop — Solo Clash',
+      mapName: 'Bermuda',
+      mode: 'Solo',
+      bannerIdx: 0,
+      offsetHours: 3,
+      entryFee: 30,
+      prizePool: 1200,
+      perKillPrize: 15,
+      totalSlots: 48,
+    },
+    {
+      title: 'Warehouse Showdown — Clash Squad 4v4',
+      mapName: 'Bermuda (CS)',
+      mode: 'Clash Squad 4v4',
+      bannerIdx: 1,
+      offsetHours: 6,
+      entryFee: 50,
+      prizePool: 400,
+      perKillPrize: 0,
+      totalSlots: 8,
+    },
+    {
+      title: 'Purgatory Bridge Cup — Duo',
+      mapName: 'Purgatory',
+      mode: 'Duo',
+      bannerIdx: 2,
+      offsetHours: 20,
+      entryFee: 40,
+      prizePool: 1600,
+      perKillPrize: 20,
+      totalSlots: 48,
+    },
+    {
+      title: 'Kalahari Desert Storm — Squad',
+      mapName: 'Kalahari',
+      mode: 'Squad',
+      bannerIdx: 3,
+      offsetHours: 28,
+      entryFee: 60,
+      prizePool: 2500,
+      perKillPrize: 25,
+      totalSlots: 48,
+    },
+  ];
+
+  const batch = writeBatch(db);
+  for (const s of starters) {
+    const tid = makeSafeId('match');
+    batch.set(doc(db, 'tournaments', tid), {
+      title: s.title,
+      mapName: s.mapName,
+      mode: s.mode,
+      thumbnailUrl: BUILT_IN_BANNERS[s.bannerIdx].url,
+      thumbnailMediaId: '',
+      startTime: Timestamp.fromDate(new Date(now + s.offsetHours * 3600 * 1000)),
+      entryFee: s.entryFee,
+      prizePool: s.prizePool,
+      perKillPrize: s.perKillPrize,
+      totalSlots: s.totalSlots,
+      filledSlots: 0,
+      rules: DEFAULT_MATCH_RULES,
+      roomReleased: false,
+      status: 'upcoming' as TournamentStatus,
+      winnerIgn: '',
+      winnerPrize: 0,
+      createdBy: adminUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'tournaments');
+  }
+}

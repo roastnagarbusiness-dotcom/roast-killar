@@ -1,0 +1,625 @@
+import { Search, ShieldCheck, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  BUILT_IN_BANNERS,
+  HERO_BANNER_URL,
+  Registration,
+  Tournament,
+  TournamentMode,
+} from './types';
+import {
+  fetchPlayerRegistration,
+  fetchTournaments,
+  fetchWalletTransactions,
+} from './lib/db';
+import { extractFriendlyError } from './lib/firebase';
+import { formatCoins } from './lib/formatters';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { ActiveView, Header } from './components/Header';
+import { TournamentCard } from './components/TournamentCard';
+import { MyMatchesView } from './components/MyMatchesView';
+import { WalletView } from './components/WalletView';
+import { AdminCommandPanel } from './components/AdminCommandPanel';
+import {
+  DepositModal,
+  JoinMatchModal,
+  LeaderboardModal,
+  RoomCredentialsModal,
+  RulesModal,
+  WithdrawModal,
+} from './components/Modals';
+
+function ArenaShell() {
+  const { user, profile, isAdmin, authReady, authError, signInWithGoogle, clearAuthError } =
+    useAuth();
+
+  const [activeView, setActiveView] = useState<ActiveView>('tournaments');
+  const [tournaments, setTournaments] = useState<Tournament[]>([]);
+  const [loadingTournaments, setLoadingTournaments] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  const [registrationsByTid, setRegistrationsByTid] = useState<Record<string, Registration>>({});
+  const [loadingRegs, setLoadingRegs] = useState(false);
+
+  const [statusFilter, setStatusFilter] = useState<'all' | 'upcoming' | 'live' | 'completed'>('all');
+  const [modeFilter, setModeFilter] = useState<'all' | TournamentMode>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Modal state
+  const [rulesTarget, setRulesTarget] = useState<Tournament | null>(null);
+  const [joinTarget, setJoinTarget] = useState<Tournament | null>(null);
+  const [roomTarget, setRoomTarget] = useState<Tournament | null>(null);
+  const [resultsTarget, setResultsTarget] = useState<Tournament | null>(null);
+  const [depositOpen, setDepositOpen] = useState(false);
+  const [withdrawOpen, setWithdrawOpen] = useState(false);
+
+  const [toast, setToast] = useState<string | null>(null);
+  const [walletRefreshSignal, setWalletRefreshSignal] = useState(0);
+
+  const notify = useCallback((text: string) => {
+    setToast(text);
+    window.setTimeout(() => setToast(null), 3500);
+  }, []);
+
+  const refreshTournaments = useCallback(async () => {
+    setLoadingTournaments(true);
+    setLoadError('');
+    try {
+      const list = await fetchTournaments();
+      setTournaments(list);
+    } catch (err) {
+      setLoadError(extractFriendlyError(err, 'Could not load tournaments.'));
+    } finally {
+      setLoadingTournaments(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshTournaments();
+  }, [refreshTournaments]);
+
+  // Load player's joined registrations cleanly via their ledger entry_fee IDs (1 list query)
+  const refreshPlayerRegistrations = useCallback(async (uid: string) => {
+    setLoadingRegs(true);
+    try {
+      const txs = await fetchWalletTransactions(uid);
+      const joinedTids = Array.from(
+        new Set(txs.filter((tx) => tx.type === 'entry_fee' && tx.tournamentId).map((tx) => tx.tournamentId))
+      );
+      if (joinedTids.length === 0) {
+        setRegistrationsByTid({});
+        return;
+      }
+      const fetched = await Promise.all(
+        joinedTids.map(async (tid) => {
+          const reg = await fetchPlayerRegistration(tid, uid);
+          return reg ? ([tid, reg] as const) : null;
+        })
+      );
+      const map: Record<string, Registration> = {};
+      fetched.forEach((pair) => {
+        if (pair) map[pair[0]] = pair[1];
+      });
+      setRegistrationsByTid(map);
+    } catch {
+      // Keep UI responsive
+    } finally {
+      setLoadingRegs(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !user?.uid) {
+      setRegistrationsByTid({});
+      return;
+    }
+    void refreshPlayerRegistrations(user.uid);
+  }, [authReady, user?.uid, walletRefreshSignal, refreshPlayerRegistrations]);
+
+  // Redirect away from command if not admin
+  useEffect(() => {
+    if (activeView === 'command' && authReady && !isAdmin) {
+      setActiveView('tournaments');
+    }
+  }, [activeView, authReady, isAdmin]);
+
+  const filteredTournaments = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return tournaments.filter((t) => {
+      if (statusFilter !== 'all' && t.status !== statusFilter) return false;
+      if (modeFilter !== 'all' && t.mode !== modeFilter) return false;
+      if (q && !t.title.toLowerCase().includes(q) && !t.mapName.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [tournaments, statusFilter, modeFilter, searchQuery]);
+
+  const activeCount = useMemo(
+    () => tournaments.filter((t) => t.status === 'upcoming' || t.status === 'live').length,
+    [tournaments]
+  );
+
+  const totalListedPool = useMemo(
+    () =>
+      tournaments
+        .filter((t) => t.status === 'upcoming' || t.status === 'live')
+        .reduce((sum, t) => sum + (Number(t.prizePool) || 0), 0),
+    [tournaments]
+  );
+
+  function handleJoinClick(t: Tournament) {
+    if (!user || !profile) {
+      void signInWithGoogle();
+      return;
+    }
+    setJoinTarget(t);
+  }
+
+  function handleOpenDeposit() {
+    if (!user || !profile) {
+      void signInWithGoogle();
+      return;
+    }
+    setDepositOpen(true);
+  }
+
+  function handleOpenWithdraw() {
+    if (!user || !profile) {
+      void signInWithGoogle();
+      return;
+    }
+    setWithdrawOpen(true);
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#0A0C0F] text-[#F1F5F9]">
+      <Header activeView={activeView} onNavigate={setActiveView} />
+
+      {/* Global feedback banners */}
+      {authError && (
+        <div className="bg-red-500/10 border-b border-red-500/25 px-4 py-2.5">
+          <div className="max-w-[1280px] mx-auto flex items-center justify-between gap-3 text-xs text-red-300">
+            <span>{authError}</span>
+            <button
+              type="button"
+              onClick={clearAuthError}
+              className="text-red-300 hover:text-white"
+              aria-label="Dismiss error"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl bg-[#181C24] border border-emerald-500/40 text-xs font-medium text-emerald-300 shadow-2xl">
+          {toast}
+        </div>
+      )}
+
+      <main className="flex-1">
+        {activeView === 'tournaments' && (
+          <>
+            {/* Hero Arena Banner */}
+            <section className="relative overflow-hidden border-b border-white/[0.08]">
+              <img
+                src={HERO_BANNER_URL}
+                alt="ROAST KILLAR Free Fire tournament battleground"
+                className="absolute inset-0 w-full h-full object-cover object-center opacity-55"
+                referrerPolicy="no-referrer"
+              />
+              <div
+                className="absolute inset-0 bg-gradient-to-r from-[#0A0C0F] via-[#0A0C0F]/82 to-[#0A0C0F]/35"
+                aria-hidden="true"
+              />
+              <div
+                className="absolute inset-0 bg-gradient-to-t from-[#0A0C0F] via-transparent to-transparent"
+                aria-hidden="true"
+              />
+
+              <div className="relative max-w-[1280px] mx-auto px-4 sm:px-6 py-16 sm:py-24 lg:py-28">
+                <div className="max-w-2xl space-y-5">
+                  <p className="text-xs font-semibold tracking-[0.14em] uppercase text-[#FB923C]">
+                    Free Fire Custom Room Esports
+                  </p>
+                  <h1 className="font-display text-5xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight leading-[0.98] text-white [text-wrap:balance]">
+                    Drop In. Squad Up. Claim Real Winnings.
+                  </h1>
+                  <p className="text-base text-slate-300 leading-relaxed max-w-xl">
+                    Enter verified daily Free Fire custom rooms using your Coin Wallet, receive
+                    private Room ID & Password 15 minutes before launch, and withdraw winnings
+                    straight to your UPI ID.
+                  </p>
+                  <div className="pt-2 flex flex-wrap items-center gap-3.5">
+                    <a
+                      href="#active-tournaments"
+                      className="inline-flex items-center justify-center px-6 py-3 text-sm font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white transition-colors whitespace-nowrap"
+                    >
+                      Explore Tournaments
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('wallet')}
+                      className="inline-flex items-center justify-center px-5 py-3 text-sm font-semibold rounded-lg border border-white/18 bg-[#0A0C0F]/60 hover:bg-white/[0.08] text-white transition-colors whitespace-nowrap"
+                    >
+                      Open Coin Wallet
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Arena KPI Strip */}
+            <section className="border-b border-white/[0.08] bg-[#0D1015]">
+              <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-5 grid grid-cols-2 lg:grid-cols-4 gap-6">
+                <div>
+                  <p className="text-xs text-slate-400">Open Matches</p>
+                  <p className="mt-1 font-display text-3xl font-bold text-white tabular-nums">
+                    {activeCount}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-400">Active Prize Pools</p>
+                  <p className="mt-1 font-display text-3xl font-bold text-[#FB923C] tabular-nums">
+                    ₹{formatCoins(totalListedPool)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-400">Wallet Rate</p>
+                  <p className="mt-1 font-display text-3xl font-bold text-white tabular-nums">
+                    1 Coin = ₹1
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-400">Room Unlock Window</p>
+                  <p className="mt-1 font-display text-3xl font-bold text-white tabular-nums">
+                    15 Min Early
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            {/* Tournaments Directory */}
+            <section
+              id="active-tournaments"
+              className="max-w-[1280px] mx-auto px-4 sm:px-6 py-12 space-y-6"
+            >
+              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+                <div>
+                  <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-wide text-white">
+                    Tournaments Arena
+                  </h2>
+                  <p className="text-sm text-slate-400 mt-1">
+                    Register your Free Fire UID & IGN to lock your slot before rooms fill up.
+                  </p>
+                </div>
+
+                {/* Filters */}
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="inline-flex items-center p-1 rounded-lg bg-[#12151B] border border-white/[0.08]">
+                    {(['all', 'upcoming', 'live', 'completed'] as const).map((status) => (
+                      <button
+                        key={status}
+                        type="button"
+                        onClick={() => setStatusFilter(status)}
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors capitalize whitespace-nowrap ${
+                          statusFilter === status
+                            ? 'bg-[#F97316] text-white'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {status}
+                      </button>
+                    ))}
+                  </div>
+
+                  <select
+                    aria-label="Filter by mode"
+                    value={modeFilter}
+                    onChange={(e) => setModeFilter(e.target.value as 'all' | TournamentMode)}
+                    className="px-3 py-2 text-xs font-medium rounded-lg bg-[#12151B] border border-white/[0.08] text-slate-200"
+                  >
+                    <option value="all">All Modes</option>
+                    <option value="Solo">Solo</option>
+                    <option value="Duo">Duo</option>
+                    <option value="Squad">Squad</option>
+                    <option value="Clash Squad 4v4">Clash Squad 4v4</option>
+                    <option value="Lone Wolf">Lone Wolf</option>
+                  </select>
+
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search match or map"
+                      className="pl-8 pr-3 py-2 text-xs rounded-lg bg-[#12151B] border border-white/[0.08] text-white placeholder:text-slate-500 w-44 focus:border-[#F97316]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {loadError && (
+                <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-sm text-red-300">
+                  {loadError}
+                </div>
+              )}
+
+              {loadingTournaments ? (
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {[1, 2, 3].map((i) => (
+                    <div
+                      key={i}
+                      className="h-[410px] rounded-xl bg-[#12151B] border border-white/[0.08] animate-pulse"
+                    />
+                  ))}
+                </div>
+              ) : filteredTournaments.length === 0 ? (
+                <div className="py-16 px-6 text-center bg-[#12151B] border border-white/[0.08] rounded-2xl">
+                  <p className="font-display text-2xl font-bold text-white">
+                    {tournaments.length === 0
+                      ? 'No Active Tournaments Scheduled Yet'
+                      : 'No Matches Found'}
+                  </p>
+                  <p className="text-sm text-slate-400 mt-1.5 max-w-md mx-auto">
+                    {tournaments.length === 0
+                      ? 'New Free Fire custom rooms are posted by the admin. Sign in and check back soon.'
+                      : 'Try clearing your search or switching status filters to view all tournaments.'}
+                  </p>
+                  {tournaments.length === 0 && isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('command')}
+                      className="mt-5 px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white"
+                    >
+                      Open COMMAND to Publish
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {filteredTournaments.map((t) => (
+                    <TournamentCard
+                      key={t.id}
+                      tournament={t}
+                      isJoined={Boolean(registrationsByTid[t.id])}
+                      onViewRules={setRulesTarget}
+                      onJoinMatch={handleJoinClick}
+                      onOpenRoom={setRoomTarget}
+                      onViewResults={setResultsTarget}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Featured Maps Showcase */}
+            <section className="max-w-[1280px] mx-auto px-4 sm:px-6 pb-12">
+              <div className="border-t border-white/[0.08] pt-12 space-y-6">
+                <div className="flex items-end justify-between gap-4">
+                  <h2 className="font-display text-3xl font-bold tracking-wide text-white">
+                    Featured Battlegrounds
+                  </h2>
+                  <p className="text-xs text-slate-400 hidden sm:block">
+                    Daily Solo, Duo, Squad & Clash Squad rotations
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                  {BUILT_IN_BANNERS.map((map) => (
+                    <button
+                      key={map.id}
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery(map.mapName.split(' ')[0]);
+                        document
+                          .getElementById('active-tournaments')
+                          ?.scrollIntoView({ behavior: 'smooth' });
+                      }}
+                      className="group relative aspect-[16/10] rounded-xl overflow-hidden border border-white/[0.08] hover:border-[#F97316]/60 transition-colors text-left"
+                    >
+                      <img
+                        src={map.url}
+                        alt={map.label}
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        referrerPolicy="no-referrer"
+                      />
+                      <div
+                        className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent"
+                        aria-hidden="true"
+                      />
+                      <span className="absolute bottom-3 left-3.5 font-display text-xl font-bold text-white tracking-wide">
+                        {map.mapName}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </section>
+
+            {/* How It Works */}
+            <section className="border-t border-white/[0.08] bg-[#0D1015]">
+              <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-14">
+                <div className="flex items-center gap-2 text-xs font-semibold tracking-wider uppercase text-[#FB923C] mb-3">
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>Fair Play & Instant Wallet</span>
+                </div>
+                <h2 className="font-display text-3xl sm:text-4xl font-bold text-white mb-10">
+                  How ROAST KILLAR Works
+                </h2>
+                <div className="grid md:grid-cols-3 gap-8">
+                  <div className="space-y-2 border-t border-white/[0.1] pt-5">
+                    <p className="font-mono-num text-xs text-[#FB923C]">01</p>
+                    <h3 className="font-display text-2xl font-bold text-white">Add Coins via UPI</h3>
+                    <p className="text-sm text-slate-400 leading-relaxed">
+                      Scan the admin QR code or copy the UPI ID inside your Wallet, enter your
+                      12-digit UTR and screenshot, and receive coins after verification.
+                    </p>
+                  </div>
+                  <div className="space-y-2 border-t border-white/[0.1] pt-5">
+                    <p className="font-mono-num text-xs text-[#FB923C]">02</p>
+                    <h3 className="font-display text-2xl font-bold text-white">Join & Unlock Room</h3>
+                    <p className="text-sm text-slate-400 leading-relaxed">
+                      Submit your Free Fire UID and In-Game Name to lock a slot. Private Room ID
+                      and Password appear automatically 15 minutes before the match starts.
+                    </p>
+                  </div>
+                  <div className="space-y-2 border-t border-white/[0.1] pt-5">
+                    <p className="font-mono-num text-xs text-[#FB923C]">03</p>
+                    <h3 className="font-display text-2xl font-bold text-white">Win & Withdraw</h3>
+                    <p className="text-sm text-slate-400 leading-relaxed">
+                      Kill rewards and rank prizes are credited directly to your Coin Wallet after
+                      match completion. Withdraw anytime to your personal UPI ID.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </>
+        )}
+
+        {activeView === 'my-matches' && (
+          <MyMatchesView
+            tournaments={tournaments}
+            registrationsByTid={registrationsByTid}
+            loading={loadingTournaments || loadingRegs}
+            isSignedIn={Boolean(user)}
+            onSignIn={() => void signInWithGoogle()}
+            onBrowseTournaments={() => setActiveView('tournaments')}
+            onOpenRoom={setRoomTarget}
+            onViewRules={setRulesTarget}
+            onViewResults={setResultsTarget}
+          />
+        )}
+
+        {activeView === 'wallet' && (
+          <WalletView
+            profile={profile}
+            isSignedIn={Boolean(user)}
+            refreshSignal={walletRefreshSignal}
+            onSignIn={() => void signInWithGoogle()}
+            onOpenDeposit={handleOpenDeposit}
+            onOpenWithdraw={handleOpenWithdraw}
+          />
+        )}
+
+        {activeView === 'command' && isAdmin && user && (
+          <AdminCommandPanel
+            adminUid={user.uid}
+            tournaments={tournaments}
+            onRefreshTournaments={refreshTournaments}
+          />
+        )}
+      </main>
+
+      <footer className="border-t border-white/[0.08] bg-[#0A0C0F]">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+          <div className="flex items-center gap-4">
+            <span className="font-display text-lg font-bold tracking-[0.06em] text-slate-200">
+              ROAST KILLAR
+            </span>
+            <span>Free Fire Custom Room Tournaments</span>
+          </div>
+          <div className="flex items-center gap-5">
+            <button
+              type="button"
+              onClick={() => setActiveView('tournaments')}
+              className="hover:text-slate-200 transition-colors"
+            >
+              Tournaments
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('my-matches')}
+              className="hover:text-slate-200 transition-colors"
+            >
+              My Matches
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('wallet')}
+              className="hover:text-slate-200 transition-colors"
+            >
+              Wallet
+            </button>
+            <span>© 2026 ROAST KILLAR</span>
+          </div>
+        </div>
+      </footer>
+
+      {/* ── Modals ── */}
+      {rulesTarget && (
+        <RulesModal
+          tournament={rulesTarget}
+          isJoined={Boolean(registrationsByTid[rulesTarget.id])}
+          onClose={() => setRulesTarget(null)}
+          onJoin={() => handleJoinClick(rulesTarget)}
+        />
+      )}
+
+      {joinTarget && profile && (
+        <JoinMatchModal
+          tournament={joinTarget}
+          profile={profile}
+          onClose={() => setJoinTarget(null)}
+          onOpenDeposit={handleOpenDeposit}
+          onJoined={(slotNumber) => {
+            setJoinTarget(null);
+            notify(`Joined match! Your reserved slot is #${slotNumber}.`);
+            setWalletRefreshSignal((n) => n + 1);
+            void refreshTournaments();
+          }}
+        />
+      )}
+
+      {roomTarget && (
+        <RoomCredentialsModal
+          tournament={roomTarget}
+          registration={registrationsByTid[roomTarget.id] || null}
+          onClose={() => setRoomTarget(null)}
+        />
+      )}
+
+      {resultsTarget && (
+        <LeaderboardModal tournament={resultsTarget} onClose={() => setResultsTarget(null)} />
+      )}
+
+      {depositOpen && profile && (
+        <DepositModal
+          profile={profile}
+          onClose={() => setDepositOpen(false)}
+          onSubmitted={() => {
+            setDepositOpen(false);
+            setWalletRefreshSignal((n) => n + 1);
+            notify('Deposit request submitted! Coins will be added once approved.');
+          }}
+        />
+      )}
+
+      {withdrawOpen && profile && (
+        <WithdrawModal
+          profile={profile}
+          onClose={() => setWithdrawOpen(false)}
+          onSubmitted={() => {
+            setWithdrawOpen(false);
+            setWalletRefreshSignal((n) => n + 1);
+            notify('Withdrawal request submitted for Admin review.');
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AuthProvider>
+        <ArenaShell />
+      </AuthProvider>
+    </ErrorBoundary>
+  );
+}

@@ -1,0 +1,171 @@
+import { Menu, X } from 'lucide-react';
+import { useState } from 'react';
+import { useAuth } from '../context/AuthContext';
+import { formatCoins } from '../lib/formatters';
+
+export type ActiveView = 'tournaments' | 'my-matches' | 'wallet' | 'command';
+
+interface HeaderProps {
+  activeView: ActiveView;
+  onNavigate: (view: ActiveView) => void;
+}
+
+export function Header({ activeView, onNavigate }: HeaderProps) {
+  const { user, profile, isAdmin, signingIn, signInWithGoogle, logout } = useAuth();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const navItems: Array<{ id: ActiveView; label: string }> = [
+    { id: 'tournaments', label: 'Tournaments' },
+    { id: 'my-matches', label: 'My Matches' },
+    { id: 'wallet', label: 'Wallet' },
+  ];
+  if (isAdmin) {
+    navItems.push({ id: 'command', label: 'COMMAND' });
+  }
+
+  function handleSelect(view: ActiveView) {
+    onNavigate(view);
+    setMobileOpen(false);
+  }
+
+  return (
+    <header className="sticky top-0 z-40 h-16 bg-[#0A0C0F]/92 backdrop-blur-md border-b border-white/[0.08]">
+      <div className="max-w-[1280px] mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
+        {/* Zone 1: Single-line brand wordmark */}
+        <button
+          type="button"
+          onClick={() => handleSelect('tournaments')}
+          className="font-display text-2xl sm:text-[26px] font-extrabold tracking-[0.06em] text-white hover:text-[#FB923C] transition-colors whitespace-nowrap shrink-0"
+        >
+          ROAST KILLAR
+        </button>
+
+        {/* Zone 2: Clean single-line text nav links */}
+        <nav className="hidden md:flex items-center gap-7" aria-label="Primary navigation">
+          {navItems.map((item) => {
+            const isActive = activeView === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleSelect(item.id)}
+                className={`relative py-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  isActive
+                    ? 'text-white'
+                    : 'text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                {item.label}
+                {isActive && (
+                  <span
+                    className="absolute left-0 right-0 -bottom-[21px] h-[2px] bg-[#F97316]"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Zone 3: Single primary action */}
+        <div className="flex items-center gap-3 shrink-0">
+          {user && profile ? (
+            <button
+              type="button"
+              onClick={() => handleSelect('wallet')}
+              className="hidden sm:inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-[#181C24] hover:bg-[#1F242E] border border-white/10 text-white transition-colors whitespace-nowrap shrink-0 tabular-nums"
+              title="Open Coin Wallet"
+            >
+              <span className="text-[#FB923C] font-mono-num">
+                {formatCoins(profile.walletBalance)} Coins
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void signInWithGoogle()}
+              disabled={signingIn}
+              className="hidden sm:inline-flex items-center justify-center px-4 py-2 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-60 text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              {signingIn ? 'Signing in...' : 'Sign In'}
+            </button>
+          )}
+
+          {user && (
+            <button
+              type="button"
+              onClick={() => void logout()}
+              className="hidden lg:inline-flex items-center text-xs font-medium text-slate-400 hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              Sign Out
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setMobileOpen((prev) => !prev)}
+            className="md:hidden inline-flex items-center justify-center w-10 h-10 rounded-lg text-slate-200 hover:bg-white/5 transition-colors"
+            aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
+          >
+            {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Mobile Drawer */}
+      {mobileOpen && (
+        <div className="md:hidden bg-[#0F1218] border-b border-white/10 px-4 py-4 space-y-2 shadow-xl">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleSelect(item.id)}
+              className={`w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                activeView === item.id
+                  ? 'bg-[#F97316]/15 text-[#FB923C]'
+                  : 'text-slate-300 hover:bg-white/5 hover:text-white'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+          <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-3">
+            {user && profile ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleSelect('wallet')}
+                  className="text-sm font-mono-num text-[#FB923C] font-semibold"
+                >
+                  {formatCoins(profile.walletBalance)} Coins
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    void logout();
+                  }}
+                  className="px-3 py-2 text-xs font-medium text-slate-300 hover:text-white"
+                >
+                  Sign Out
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  void signInWithGoogle();
+                }}
+                disabled={signingIn}
+                className="w-full py-2.5 text-sm font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white"
+              >
+                {signingIn ? 'Signing in...' : 'Sign In with Google'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </header>
+  );
+}

@@ -1,0 +1,6 @@
+{
+  "name": "ROAST KILLAR",
+  "description": "Free Fire esports tournament arena with coin wallet, UPI deposits, match registration, room credentials gating, and admin command panel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

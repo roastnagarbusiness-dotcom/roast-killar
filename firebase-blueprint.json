@@ -1,0 +1,276 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Player account, wallet balance, saved Free Fire profile, and stats.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "ffUid": { "type": "string", "maxLength": 20 },
+        "ffIgn": { "type": "string", "maxLength": 40 },
+        "savedUpiId": { "type": "string", "maxLength": 100 },
+        "walletBalance": { "type": "number" },
+        "totalWinnings": { "type": "number" },
+        "matchesPlayed": { "type": "number" },
+        "role": { "type": "string", "enum": ["player"] },
+        "lastTxId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "walletBalance", "totalWinnings", "matchesPlayed", "role", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted admin whitelist document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "active", "createdAt"]
+    },
+    "PaymentSettings": {
+      "title": "PaymentSettings",
+      "description": "Admin-configured UPI ID, payee label, instructions, and optional QR media ID.",
+      "type": "object",
+      "properties": {
+        "upiId": { "type": "string", "maxLength": 100 },
+        "payeeName": { "type": "string", "maxLength": 80 },
+        "instructions": { "type": "string", "maxLength": 500 },
+        "qrMediaId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["upiId", "payeeName", "instructions", "qrMediaId", "updatedAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Compact base64-compressed image stored in isolation (QR code, tournament thumbnail, deposit proof).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "purpose": { "type": "string", "enum": ["payment_qr", "tournament_thumbnail", "deposit_screenshot"] },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"] },
+        "dataUrl": { "type": "string", "minLength": 20, "maxLength": 320000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "purpose", "mimeType", "dataUrl", "createdAt"]
+    },
+    "Tournament": {
+      "title": "Tournament",
+      "description": "Free Fire custom room tournament metadata and slot counters.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "mapName": { "type": "string", "maxLength": 40 },
+        "mode": { "type": "string", "enum": ["Solo", "Duo", "Squad", "Clash Squad 4v4", "Lone Wolf"] },
+        "thumbnailUrl": { "type": "string", "maxLength": 300 },
+        "thumbnailMediaId": { "type": "string", "maxLength": 128 },
+        "startTime": { "type": "string", "format": "date-time" },
+        "entryFee": { "type": "number" },
+        "prizePool": { "type": "number" },
+        "perKillPrize": { "type": "number" },
+        "totalSlots": { "type": "number" },
+        "filledSlots": { "type": "number" },
+        "rules": { "type": "string", "minLength": 1, "maxLength": 3000 },
+        "roomReleased": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["upcoming", "live", "completed", "cancelled"] },
+        "winnerIgn": { "type": "string", "maxLength": 40 },
+        "winnerPrize": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "mapName",
+        "mode",
+        "thumbnailUrl",
+        "thumbnailMediaId",
+        "startTime",
+        "entryFee",
+        "prizePool",
+        "perKillPrize",
+        "totalSlots",
+        "filledSlots",
+        "rules",
+        "roomReleased",
+        "status",
+        "winnerIgn",
+        "winnerPrize",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomCredentials": {
+      "title": "RoomCredentials",
+      "description": "Protected custom room ID and password accessible only to joined players 15 minutes before start.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "maxLength": 64 },
+        "roomPassword": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "roomPassword", "updatedAt"]
+    },
+    "Registration": {
+      "title": "Registration",
+      "description": "Player registration inside a tournament.",
+      "type": "object",
+      "properties": {
+        "tournamentId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "playerName": { "type": "string", "maxLength": 80 },
+        "ffUid": { "type": "string", "minLength": 5, "maxLength": 20, "pattern": "^[0-9]+$" },
+        "ffIgn": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "slotNumber": { "type": "number" },
+        "entryPaid": { "type": "number" },
+        "kills": { "type": "number" },
+        "rank": { "type": "number" },
+        "rankPrize": { "type": "number" },
+        "totalPrize": { "type": "number" },
+        "payoutStatus": { "type": "string", "enum": ["pending", "paid", "no_prize"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "tournamentId",
+        "userId",
+        "playerName",
+        "ffUid",
+        "ffIgn",
+        "slotNumber",
+        "entryPaid",
+        "kills",
+        "rank",
+        "rankPrize",
+        "totalPrize",
+        "payoutStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public, PII-free match result summary entry.",
+      "type": "object",
+      "properties": {
+        "tournamentId": { "type": "string", "maxLength": 128 },
+        "ffIgn": { "type": "string", "maxLength": 40 },
+        "kills": { "type": "number" },
+        "rank": { "type": "number" },
+        "prizeWon": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tournamentId", "ffIgn", "kills", "rank", "prizeWon", "createdAt"]
+    },
+    "DepositRequest": {
+      "title": "DepositRequest",
+      "description": "Player coin deposit request with 12-digit UTR and screenshot reference.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "playerName": { "type": "string", "maxLength": 80 },
+        "playerEmail": { "type": "string", "maxLength": 180 },
+        "amount": { "type": "number" },
+        "utr": { "type": "string", "minLength": 12, "maxLength": 12, "pattern": "^[0-9]{12}$" },
+        "screenshotMediaId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "playerName", "playerEmail", "amount", "utr", "screenshotMediaId", "status", "adminNote", "createdAt", "updatedAt"]
+    },
+    "WithdrawalRequest": {
+      "title": "WithdrawalRequest",
+      "description": "Player UPI withdrawal request (coins deducted on submit, refunded on reject).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "playerName": { "type": "string", "maxLength": 80 },
+        "playerEmail": { "type": "string", "maxLength": 180 },
+        "amount": { "type": "number" },
+        "upiId": { "type": "string", "minLength": 5, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 240 },
+        "holdTxId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "playerName", "playerEmail", "amount", "upiId", "status", "adminNote", "holdTxId", "createdAt", "updatedAt"]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Immutable coin wallet ledger record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "type": {
+          "type": "string",
+          "enum": ["deposit", "entry_fee", "prize_win", "withdrawal_hold", "withdrawal_refund"]
+        },
+        "amount": { "type": "number" },
+        "direction": { "type": "string", "enum": ["credit", "debit"] },
+        "label": { "type": "string", "maxLength": 140 },
+        "tournamentId": { "type": "string", "maxLength": 128 },
+        "refId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "amount", "direction", "label", "tournamentId", "refId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Player profiles and coin wallet balances (PII restricted to owner or admin)."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted admin role documents."
+    },
+    "/system/adminCheck": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Read-only sentinel allowing the client to confirm admin status without hardcoding emails in UI code."
+    },
+    "/settings/payment": {
+      "schema": { "$ref": "#/entities/PaymentSettings" },
+      "description": "Admin-managed UPI ID, payee label, instructions, and QR asset pointer."
+    },
+    "/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Isolated compressed image documents (payment QR, tournament banners, deposit proofs)."
+    },
+    "/tournaments/{tournamentId}": {
+      "schema": { "$ref": "#/entities/Tournament" },
+      "description": "Public Free Fire tournament listings."
+    },
+    "/tournaments/{tournamentId}/roomCredentials/info": {
+      "schema": { "$ref": "#/entities/RoomCredentials" },
+      "description": "Gated room ID & password readable only by admin or joined players within 15 minutes of start time."
+    },
+    "/tournaments/{tournamentId}/registrations/{userId}": {
+      "schema": { "$ref": "#/entities/Registration" },
+      "description": "Player tournament registrations (owner or admin read)."
+    },
+    "/tournaments/{tournamentId}/leaderboard/{entryId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public PII-free completed match leaderboard."
+    },
+    "/deposits/{depositId}": {
+      "schema": { "$ref": "#/entities/DepositRequest" },
+      "description": "Player coin deposit approval queue."
+    },
+    "/withdrawals/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/WithdrawalRequest" },
+      "description": "Player UPI withdrawal approval queue."
+    },
+    "/walletTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Immutable coin wallet ledger transactions."
+    }
+  }
+}
