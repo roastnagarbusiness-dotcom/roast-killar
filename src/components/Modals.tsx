@@ -10,6 +10,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { track } from '@vercel/analytics';
 import {
   DEFAULT_FAMPAY_UPI,
   DepositAppOption,
@@ -208,6 +209,12 @@ export function JoinMatchModal({
     setSubmitting(true);
     try {
       const result = await joinTournamentAtomic(profile, tournament.id, ffUid, ffIgn);
+      track('Tournament Signup', {
+        tournamentId: tournament.id,
+        mode: tournament.mode,
+        entryFee: tournament.entryFee,
+        paid: tournament.entryFee > 0,
+      });
       onJoined(result.slotNumber);
     } catch (err) {
       setError(extractFriendlyError(err, 'Could not complete registration.'));
