@@ -1,4 +1,4 @@
-import { ChangeEvent, FormEvent, ReactNode, useEffect, useState } from 'react';
+import { FormEvent, ReactNode, useEffect, useState } from 'react';
 import {
   Check,
   Clock,
@@ -6,7 +6,6 @@ import {
   KeyRound,
   Lock,
   Trophy,
-  Upload,
   Wallet,
   X,
 } from 'lucide-react';
@@ -42,7 +41,6 @@ import {
   getRoomUnlockTimeMs,
   isRoomWindowOpen,
 } from '../lib/formatters';
-import { CompressedImage, compressImageFile } from '../lib/imageUtils';
 import { ArenaImage } from './ArenaImage';
 
 function ModalFrame({
@@ -580,8 +578,6 @@ export function DepositModal({
 
   const [amount, setAmount] = useState('40');
   const [selectedApp, setSelectedApp] = useState<DepositAppOption>('FamPay');
-  const [screenshot, setScreenshot] = useState<CompressedImage | null>(null);
-  const [compressing, setCompressing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -619,7 +615,7 @@ export function DepositModal({
     {
       id: 'phonepe',
       appName: 'PhonePe',
-      label: 'PhonePe',
+      label: 'Pay via PhonePe',
       href: upiIntentUrl,
       activeClass: 'border-violet-400 bg-violet-500/20 text-white',
       idleClass: 'border-white/15 bg-[#181C24] text-slate-200 hover:border-violet-400/70 hover:bg-violet-500/15',
@@ -627,7 +623,7 @@ export function DepositModal({
     {
       id: 'gpay',
       appName: 'Google Pay',
-      label: 'Google Pay',
+      label: 'Pay via Google Pay',
       href: upiIntentUrl,
       activeClass: 'border-sky-400 bg-sky-500/20 text-white',
       idleClass: 'border-white/15 bg-[#181C24] text-slate-200 hover:border-sky-400/70 hover:bg-sky-500/15',
@@ -635,7 +631,7 @@ export function DepositModal({
     {
       id: 'fampay',
       appName: 'FamPay',
-      label: 'FamPay',
+      label: 'Pay via FamPay',
       href: upiIntentUrl,
       activeClass: 'border-[#F97316] bg-[#F97316]/20 text-white',
       idleClass: 'border-white/15 bg-[#181C24] text-slate-200 hover:border-[#F97316]/80 hover:bg-[#F97316]/15',
@@ -650,26 +646,6 @@ export function DepositModal({
     }
   }
 
-  async function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setError('');
-    setCompressing(true);
-    try {
-      const compressed = await compressImageFile(file, {
-        maxWidth: 720,
-        maxHeight: 1100,
-        quality: 0.65,
-      });
-      setScreenshot(compressed);
-    } catch (err) {
-      setError(extractFriendlyError(err, 'Could not process screenshot.'));
-    } finally {
-      setCompressing(false);
-    }
-  }
-
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
@@ -679,22 +655,12 @@ export function DepositModal({
       numAmount < FIELD_LIMITS.DEPOSIT_MIN ||
       numAmount > FIELD_LIMITS.DEPOSIT_MAX
     ) {
-      setError(
-        `Please enter a deposit amount between ₹${FIELD_LIMITS.DEPOSIT_MIN} and ₹${formatCoins(
-          FIELD_LIMITS.DEPOSIT_MAX
-        )}.`
-      );
+      setError('Please select a valid amount.');
       return;
     }
     setSubmitting(true);
     try {
-      await submitDepositRequest(
-        profile,
-        numAmount,
-        selectedApp,
-        screenshot?.dataUrl,
-        screenshot?.mimeType
-      );
+      await submitDepositRequest(profile, numAmount, selectedApp);
       onSubmitted();
     } catch (err) {
       setError(extractFriendlyError(err, 'Could not submit payment request.'));
@@ -714,10 +680,10 @@ export function DepositModal({
         <div className="py-10 text-center text-sm text-slate-400">Loading UPI details...</div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-5">
-          {/* Quick-select Amount Buttons + Custom Amount */}
+          {/* Amount Selection Buttons */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-300">Select or Enter Amount (₹)</span>
+              <span className="text-xs font-medium text-slate-300">Select Amount (₹)</span>
               <span className="text-[11px] font-mono-num text-[#FB923C]">
                 You get {numericAmount} Coins
               </span>
@@ -741,19 +707,6 @@ export function DepositModal({
                 );
               })}
             </div>
-            <input
-              id="dep-amount"
-              type="number"
-              min={FIELD_LIMITS.DEPOSIT_MIN}
-              max={FIELD_LIMITS.DEPOSIT_MAX}
-              required
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              placeholder={`Custom amount (₹${FIELD_LIMITS.DEPOSIT_MIN} – ₹${formatCoins(
-                FIELD_LIMITS.DEPOSIT_MAX
-              )})`}
-              className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
-            />
           </div>
 
           {/* Admin UPI QR + Copyable UPI ID */}
@@ -808,21 +761,14 @@ export function DepositModal({
               </div>
 
               <p className="text-[11px] text-slate-400 leading-relaxed">
-                {settings?.instructions ||
-                  'Scan the QR code or tap PhonePe, Google Pay, or FamPay below to pay directly, then tap "I Have Paid / Submit Payment".'}
+                Select an amount and tap your UPI app below to pay directly.
               </p>
             </div>
           </div>
 
           {/* Direct Pay via UPI App Intent Buttons */}
           <div>
-            <p className="text-xs font-medium text-slate-300 mb-2">
-              Tap to Pay via UPI App{' '}
-              {numericAmount > 0 ? (
-                <span className="font-mono-num text-[#FB923C]">(₹{numericAmount})</span>
-              ) : null}
-            </p>
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {upiApps.map((app) => {
                 const isActive = selectedApp === app.appName;
                 return (
@@ -839,57 +785,6 @@ export function DepositModal({
                 );
               })}
             </div>
-            <p className="text-[11px] text-slate-500 mt-1.5">
-              Opens your chosen app with{' '}
-              <span className="font-mono-num text-slate-400">{effectiveUpiId}</span> (
-              {effectivePayee}) and{' '}
-              <span className="font-mono-num text-slate-400">₹{numericAmount || 'Amount'}</span>{' '}
-              pre-filled. Selected app: <span className="text-[#FB923C] font-medium">{selectedApp}</span>.
-            </p>
-          </div>
-
-          {/* Optional Payment Screenshot */}
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="text-xs font-medium text-slate-300">
-                Payment Screenshot (Optional)
-              </span>
-              {screenshot && (
-                <button
-                  type="button"
-                  onClick={() => setScreenshot(null)}
-                  className="text-[11px] text-red-400 hover:underline"
-                >
-                  Remove
-                </button>
-              )}
-            </div>
-            <label className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-[#0A0C0F] border border-dashed border-white/20 hover:border-[#F97316]/60 transition-colors cursor-pointer">
-              <div className="flex items-center gap-3 min-w-0">
-                <Upload className="w-4 h-4 text-[#FB923C] shrink-0" />
-                <span className="text-xs text-slate-300 truncate">
-                  {compressing
-                    ? 'Compressing screenshot...'
-                    : screenshot
-                    ? `Screenshot attached (${Math.round(screenshot.sizeBytes / 1024)} KB)`
-                    : 'Attach proof screenshot if available'}
-                </span>
-              </div>
-              <span className="text-xs font-semibold text-[#FB923C] shrink-0">Choose</span>
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={(e) => void handleFileChange(e)}
-                className="sr-only"
-              />
-            </label>
-            {screenshot && (
-              <img
-                src={screenshot.dataUrl}
-                alt="Uploaded payment proof preview"
-                className="mt-3 max-h-40 rounded-lg border border-white/10 object-contain"
-              />
-            )}
           </div>
 
           {error && <p className="text-xs text-red-400">{error}</p>}
@@ -904,10 +799,10 @@ export function DepositModal({
             </button>
             <button
               type="submit"
-              disabled={submitting || compressing}
+              disabled={submitting}
               className="px-6 py-2.5 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-60 text-white"
             >
-              {submitting ? 'Sending...' : 'I Have Paid / Submit Payment'}
+              {submitting ? 'Sending...' : 'I Have Paid / Request Coins'}
             </button>
           </div>
         </form>
