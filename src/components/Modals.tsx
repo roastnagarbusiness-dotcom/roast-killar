@@ -938,8 +938,6 @@ export function DepositModal({
 
   const [amount, setAmount] = useState('40');
   const [selectedApp, setSelectedApp] = useState<DepositAppOption>('FamPay');
-  const [utr, setUtr] = useState('');
-  const [paidClicked, setPaidClicked] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -1022,19 +1020,12 @@ export function DepositModal({
       );
       return;
     }
-    const cleanUtr = utr.replace(/\s+/g, '').trim();
-    if (cleanUtr && !/^[a-zA-Z0-9\-_]{4,24}$/.test(cleanUtr)) {
-      setError(
-        'Please enter a valid UTR / Reference ID (4–24 letters or digits), or leave it blank after paying via QR/UPI.'
-      );
-      return;
-    }
     setSubmitting(true);
     try {
-      const result = await submitDepositRequest(profile, numAmount, selectedApp, cleanUtr);
+      const result = await submitDepositRequest(profile, numAmount, selectedApp, '');
       onSubmitted(result);
     } catch (err) {
-      setError(extractFriendlyError(err, 'Could not notify Admin. Please try again.'));
+      setError(extractFriendlyError(err, 'Could not submit deposit. Please try again.'));
     } finally {
       setSubmitting(false);
     }
@@ -1149,8 +1140,8 @@ export function DepositModal({
               </div>
 
               <p className="text-[11px] text-slate-400 leading-relaxed">
-                Pay via QR code or tap your UPI app below, then enter your UTR / Reference ID or tap
-                &nbsp;<span className="text-slate-200 font-medium">Confirm &amp; Notify Admin</span>.
+                Select an amount and tap your UPI app below, then click{' '}
+                <span className="text-slate-200 font-medium">Submit Deposit</span>.
               </p>
             </div>
           </div>
@@ -1164,10 +1155,7 @@ export function DepositModal({
                   <a
                     key={app.id}
                     href={app.href}
-                    onClick={() => {
-                      setSelectedApp(app.appName);
-                      setPaidClicked(true);
-                    }}
+                    onClick={() => setSelectedApp(app.appName)}
                     className={`inline-flex items-center justify-center py-2.5 px-3 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap ${
                       isActive ? app.activeClass : app.idleClass
                     }`}
@@ -1177,41 +1165,6 @@ export function DepositModal({
                 );
               })}
             </div>
-          </div>
-
-          {/* UTR / Reference ID + I Have Paid Confirmation */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="deposit-utr-ref" className="text-xs font-medium text-slate-300">
-                UTR / Reference ID <span className="text-slate-500 font-normal">(Optional)</span>
-              </label>
-              <button
-                type="button"
-                onClick={() => setPaidClicked(true)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md border transition-colors ${
-                  paidClicked
-                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
-                    : 'border-white/15 text-slate-200 hover:border-emerald-500/50 hover:text-emerald-300'
-                }`}
-              >
-                {paidClicked && <Check className="w-3 h-3" />}
-                I Have Paid
-              </button>
-            </div>
-            <input
-              id="deposit-utr-ref"
-              type="text"
-              maxLength={24}
-              value={utr}
-              onChange={(e) => setUtr(e.target.value)}
-              placeholder="Enter 12-digit UTR or UPI Ref ID (optional)"
-              className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
-            />
-            <p className="text-[11px] text-slate-400">
-              {paidClicked
-                ? `Payment marked via ${selectedApp}. Tap Confirm & Notify Admin so coins are sent right away.`
-                : 'After paying via QR or UPI, enter your UTR / Reference ID above or click I Have Paid, then tap Confirm & Notify Admin.'}
-            </p>
           </div>
 
           {error && <p className="text-xs text-red-400">{error}</p>}
@@ -1227,10 +1180,9 @@ export function DepositModal({
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex items-center gap-2 px-6 py-2.5 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-60 text-white"
+              className="px-6 py-2.5 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-60 text-white"
             >
-              <Bell className="w-3.5 h-3.5" />
-              {submitting ? 'Notifying Admin...' : 'Confirm & Notify Admin'}
+              {submitting ? 'Submitting...' : 'Submit Deposit'}
             </button>
           </div>
         </form>
