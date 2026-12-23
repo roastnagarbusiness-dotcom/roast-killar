@@ -71,7 +71,13 @@ export function extractFriendlyError(err: unknown, fallback = 'Something went wr
     const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
     if (parsed.error) {
       if (parsed.error.toLowerCase().includes('permission')) {
-        return `Permission denied on ${parsed.path || 'database'}: ${parsed.error}. Make sure you are signed in with the verified Admin Google account.`;
+        const p = parsed.path || '';
+        const isAdminPath =
+          p.startsWith('admins') || p === 'system/adminCheck' || p === 'settings/payment';
+        if (isAdminPath) {
+          return `Permission denied on ${p}: ${parsed.error}. Make sure you are signed in with the verified Admin Google account.`;
+        }
+        return `Permission denied on ${p || 'database'}: ${parsed.error}. Please sign out and sign in again with Google.`;
       }
       return `${parsed.error}${parsed.path ? ` (${parsed.path})` : ''}`;
     }

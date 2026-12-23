@@ -68,7 +68,7 @@ service cloud.firestore {
         ]) &&
         isValidId(data.uid) &&
         isValidString(data.displayName, 1, 80) &&
-        isValidString(data.email, 3, 180) &&
+        isValidString(data.email, 0, 180) &&
         (!('ffUid' in data) || isValidString(data.ffUid, 0, 20)) &&
         (!('ffIgn' in data) || isValidString(data.ffIgn, 0, 40)) &&
         (!('phoneNumber' in data) || isValidString(data.phoneNumber, 0, 20)) &&
@@ -330,11 +330,11 @@ service cloud.firestore {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(userId) &&
+        isSignedIn() &&
         isOwner(userId) &&
-        isVerifiedUser() &&
         isValidUserProfile(incoming()) &&
         incoming().uid == userId &&
-        incoming().email == request.auth.token.email &&
+        (!('email' in request.auth.token) || incoming().email.lower() == request.auth.token.email.lower()) &&
         incoming().walletBalance == 0 &&
         incoming().totalWinnings == 0 &&
         incoming().matchesPlayed == 0 &&
@@ -342,7 +342,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(userId) &&
-        isVerifiedUser() &&
+        isSignedIn() &&
         isValidUserProfile(incoming()) &&
         incoming().uid == existing().uid &&
         incoming().email == existing().email &&
@@ -388,7 +388,7 @@ service cloud.firestore {
       );
       allow list: if isAdmin();
       allow create: if isValidId(mediaId) &&
-        isVerifiedUser() &&
+        isSignedIn() &&
         isValidMediaAsset(incoming()) &&
         incoming().ownerId == request.auth.uid &&
         incoming().createdAt == request.time && (
@@ -414,7 +414,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(tournamentId) &&
-        isVerifiedUser() &&
+        isSignedIn() &&
         isValidTournament(incoming()) &&
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
@@ -453,7 +453,7 @@ service cloud.firestore {
         allow create: if isValidId(tournamentId) &&
           isValidId(userId) &&
           isOwner(userId) &&
-          isVerifiedUser() &&
+          isSignedIn() &&
           isValidRegistration(incoming()) &&
           incoming().tournamentId == tournamentId &&
           incoming().userId == userId &&
@@ -500,10 +500,10 @@ service cloud.firestore {
       allow get: if isValidId(depositId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow create: if isValidId(depositId) &&
-        isVerifiedUser() &&
+        isSignedIn() &&
         isValidDepositRequest(incoming()) &&
         incoming().userId == request.auth.uid &&
-        incoming().playerEmail == request.auth.token.email &&
+        (!('email' in request.auth.token) || incoming().playerEmail.lower() == request.auth.token.email.lower()) &&
         incoming().status == 'pending' &&
         incoming().adminNote == '' &&
         incoming().createdAt == request.time &&
@@ -534,10 +534,10 @@ service cloud.firestore {
       allow get: if isValidId(withdrawalId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow create: if isValidId(withdrawalId) &&
-        isVerifiedUser() &&
+        isSignedIn() &&
         isValidWithdrawalRequest(incoming()) &&
         incoming().userId == request.auth.uid &&
-        incoming().playerEmail == request.auth.token.email &&
+        (!('email' in request.auth.token) || incoming().playerEmail.lower() == request.auth.token.email.lower()) &&
         incoming().status == 'pending' &&
         incoming().adminNote == '' &&
         incoming().createdAt == request.time &&
@@ -567,7 +567,7 @@ service cloud.firestore {
       allow get: if isValidId(txId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow create: if isValidId(txId) &&
-        isVerifiedUser() &&
+        isSignedIn() &&
         isValidWalletTransaction(incoming()) &&
         incoming().createdAt == request.time && (
           isAdmin() || (
@@ -593,17 +593,17 @@ service cloud.firestore {
       allow create: if isValidPublicStats(incoming()) &&
         incoming().updatedAt == request.time && (
           isAdmin() ||
-          (isVerifiedUser() && incoming().registeredUsers <= 1 && incoming().appDownloads <= 1)
+          (isSignedIn() && incoming().registeredUsers <= 1 && incoming().appDownloads <= 1)
         );
       allow update: if isValidPublicStats(incoming()) &&
         incoming().updatedAt == request.time && (
           isAdmin() ||
-          (isVerifiedUser() &&
+          (isSignedIn() &&
             incoming().diff(existing()).affectedKeys().hasOnly(['registeredUsers', 'updatedAt']) &&
             incoming().registeredUsers == existing().registeredUsers + 1 &&
             !exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
             existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))) ||
-          (isVerifiedUser() &&
+          (isSignedIn() &&
             incoming().diff(existing()).affectedKeys().hasOnly(['appDownloads', 'updatedAt']) &&
             incoming().appDownloads == existing().appDownloads + 1)
         );
