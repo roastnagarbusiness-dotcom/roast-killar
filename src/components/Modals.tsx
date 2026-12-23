@@ -11,9 +11,12 @@ import {
   X,
 } from 'lucide-react';
 import {
+  DEFAULT_FAMPAY_UPI,
+  FAMPAY_QUICK_AMOUNTS,
   FIELD_LIMITS,
   LeaderboardEntry,
   PaymentSettings,
+  PayoutMethod,
   REGEX_PATTERNS,
   Registration,
   RoomCredentials,
@@ -560,7 +563,7 @@ export function LeaderboardModal({
   );
 }
 
-/* ─────────────────────────── DEPOSIT MODAL ─────────────────────────── */
+/* ─────────────────────────── DEPOSIT MODAL (FAMPAY) ─────────────────────────── */
 export function DepositModal({
   profile,
   onClose,
@@ -574,7 +577,7 @@ export function DepositModal({
   const [loadingSettings, setLoadingSettings] = useState(true);
   const [copiedUpi, setCopiedUpi] = useState(false);
 
-  const [amount, setAmount] = useState('100');
+  const [amount, setAmount] = useState('40');
   const [utr, setUtr] = useState('');
   const [screenshot, setScreenshot] = useState<CompressedImage | null>(null);
   const [compressing, setCompressing] = useState(false);
@@ -595,9 +598,10 @@ export function DepositModal({
     };
   }, []);
 
+  const effectiveUpiId = settings?.upiId?.trim() || DEFAULT_FAMPAY_UPI;
+
   async function handleCopyUpi() {
-    if (!settings?.upiId) return;
-    const ok = await copyToClipboard(settings.upiId);
+    const ok = await copyToClipboard(effectiveUpiId);
     if (ok) {
       setCopiedUpi(true);
       window.setTimeout(() => setCopiedUpi(false), 1800);
@@ -606,6 +610,7 @@ export function DepositModal({
 
   async function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setError('');
     setCompressing(true);
@@ -626,17 +631,19 @@ export function DepositModal({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
-    const numAmount = Number(amount);
-    if (!Number.isFinite(numAmount) || numAmount < FIELD_LIMITS.DEPOSIT_MIN) {
-      setError(`Minimum deposit is ${FIELD_LIMITS.DEPOSIT_MIN} coins (₹${FIELD_LIMITS.DEPOSIT_MIN}).`);
+    const numAmount = Math.round(Number(amount));
+    if (
+      !Number.isFinite(numAmount) ||
+      numAmount < FIELD_LIMITS.DEPOSIT_MIN ||
+      numAmount > FIELD_LIMITS.DEPOSIT_MAX
+    ) {
+      setError(
+        `Please enter a deposit amount between ₹${FIELD_LIMITS.DEPOSIT_MIN} and ₹${FIELD_LIMITS.DEPOSIT_MAX}.`
+      );
       return;
     }
     if (!REGEX_PATTERNS.UTR_12.test(utr.trim())) {
-      setError('Please enter your exact 12-digit UTR / Transaction ID.');
-      return;
-    }
-    if (!screenshot) {
-      setError('Please upload your payment confirmation screenshot.');
+      setError('Please enter your exact 12-digit UTR / Reference Number.');
       return;
     }
 
@@ -646,8 +653,8 @@ export function DepositModal({
         profile,
         numAmount,
         utr.trim(),
-        screenshot.dataUrl,
-        screenshot.mimeType
+        screenshot?.dataUrl,
+        screenshot?.mimeType
       );
       onSubmitted();
     } catch (err) {
@@ -657,38 +664,33 @@ export function DepositModal({
     }
   }
 
-  const paymentReady = Boolean(settings && (settings.upiId || settings.qrMediaId));
-
   return (
     <ModalFrame
-      title="Add Coins (Deposit)"
-      subtitle="1 Coin = ₹1 · Verified and credited by Admin after payment proof review"
+      title="FamPay Deposit (₹20 – ₹100)"
+      subtitle="₹1 = 1 Coin · Pay via FamPay QR or UPI, then submit your 12-digit UTR"
       onClose={onClose}
       maxWidth="max-w-xl"
     >
       {loadingSettings ? (
-        <div className="py-10 text-center text-sm text-slate-400">Loading payment details...</div>
-      ) : !paymentReady ? (
-        <div className="py-8 text-center space-y-2">
-          <p className="font-display text-xl font-bold text-white">Payment Details Not Configured Yet</p>
-          <p className="text-sm text-slate-400 max-w-sm mx-auto">
-            The Admin has not uploaded a Payment QR Code or UPI ID yet. Please check back once
-            payment settings are added in COMMAND.
-          </p>
-        </div>
+        <div className="py-10 text-center text-sm text-slate-400">Loading FamPay details...</div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-5">
-          {/* Payment QR + UPI panel */}
-          <div className="grid sm:grid-cols-[160px_1fr] gap-5 p-4 rounded-xl bg-[#0A0C0F] border border-white/[0.08]">
-            <div className="aspect-square w-40 mx-auto sm:mx-0 rounded-lg overflow-hidden bg-white flex items-center justify-center">
+          {/* FamPay QR + UPI panel */}
+          <div className="grid sm:grid-cols-[152px_1fr] gap-5 p-4 rounded-xl bg-[#0A0C0F] border border-white/[0.08]">
+            <div className="aspect-square w-36 sm:w-[152px] mx-auto sm:mx-0 rounded-lg overflow-hidden bg-white flex items-center justify-center">
               {settings?.qrMediaId ? (
                 <ArenaImage
                   mediaId={settings.qrMediaId}
-                  alt="Admin Payment QR Code"
+                  alt="FamPay Payment QR Code"
                   className="w-full h-full object-contain bg-white"
                 />
               ) : (
-                <span className="text-xs text-slate-500 text-center px-3">No QR uploaded</span>
+                <div className="text-center px-3 space-y-1">
+                  <p className="text-[11px] font-semibold text-slate-800">FamPay UPI</p>
+                  <p className="text-[10px] text-slate-500 leading-snug">
+                    Copy UPI ID to pay directly from FamPay
+                  </p>
+                </div>
               )}
             </div>
 
@@ -701,45 +703,66 @@ export function DepositModal({
               )}
 
               <div>
-                <p className="text-[11px] text-slate-400 mb-1">UPI ID</p>
-                {settings?.upiId ? (
-                  <div className="flex items-center gap-2">
-                    <code className="flex-1 min-w-0 truncate px-3 py-2 rounded-lg bg-[#12151B] border border-white/10 font-mono-num text-xs text-white">
-                      {settings.upiId}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyUpi()}
-                      className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold rounded-lg bg-[#181C24] hover:bg-[#1F242E] border border-white/10 text-slate-200 shrink-0"
-                    >
-                      {copiedUpi ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                          Copied
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          Copy
-                        </>
-                      )}
-                    </button>
-                  </div>
-                ) : (
-                  <p className="text-xs text-slate-500">Use the QR code to pay.</p>
-                )}
+                <p className="text-[11px] text-slate-400 mb-1">FamPay UPI ID</p>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 min-w-0 truncate px-3 py-2 rounded-lg bg-[#12151B] border border-white/10 font-mono-num text-xs text-white">
+                    {effectiveUpiId}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyUpi()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white shrink-0"
+                  >
+                    {copiedUpi ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        Copy UPI
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
 
-              {settings?.instructions && (
-                <p className="text-xs text-slate-400 leading-relaxed">{settings.instructions}</p>
-              )}
+              <p className="text-xs text-slate-400 leading-relaxed">
+                {settings?.instructions ||
+                  'Pay between ₹20 and ₹100 using FamPay, GPay, or PhonePe. After payment, enter the exact amount and 12-digit UTR below.'}
+              </p>
+            </div>
+          </div>
+
+          {/* Quick-select Amount Buttons */}
+          <div>
+            <p className="text-xs font-medium text-slate-300 mb-2">Quick Select Amount</p>
+            <div className="grid grid-cols-4 gap-2">
+              {FAMPAY_QUICK_AMOUNTS.map((preset) => {
+                const selected = Number(amount) === preset;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setAmount(String(preset))}
+                    className={`py-2.5 text-sm font-mono-num font-semibold rounded-lg border transition-colors ${
+                      selected
+                        ? 'bg-[#F97316] border-[#F97316] text-white'
+                        : 'bg-[#0A0C0F] border-white/12 text-slate-200 hover:border-[#F97316]/60'
+                    }`}
+                  >
+                    ₹{preset}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           <div className="grid sm:grid-cols-2 gap-4">
             <div>
               <label htmlFor="dep-amount" className="block text-xs font-medium text-slate-300 mb-1.5">
-                Deposit Amount (Coins / ₹)
+                Exact Amount Paid (₹20 – ₹100)
               </label>
               <input
                 id="dep-amount"
@@ -751,11 +774,14 @@ export function DepositModal({
                 onChange={(e) => setAmount(e.target.value)}
                 className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white focus:border-[#F97316]"
               />
+              <p className="text-[11px] text-slate-500 mt-1">
+                You will receive {Number.isFinite(Number(amount)) && Number(amount) > 0 ? Math.round(Number(amount)) : 0} Coins
+              </p>
             </div>
 
             <div>
               <label htmlFor="dep-utr" className="block text-xs font-medium text-slate-300 mb-1.5">
-                12-Digit UTR / Transaction ID
+                12-Digit UTR / Reference Number
               </label>
               <input
                 id="dep-utr"
@@ -771,22 +797,34 @@ export function DepositModal({
             </div>
           </div>
 
+          {/* Optional Payment Screenshot */}
           <div>
-            <span className="block text-xs font-medium text-slate-300 mb-1.5">
-              Payment Screenshot
-            </span>
-            <label className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#0A0C0F] border border-dashed border-white/20 hover:border-[#F97316]/60 transition-colors cursor-pointer">
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-xs font-medium text-slate-300">
+                Payment Screenshot (Optional)
+              </span>
+              {screenshot && (
+                <button
+                  type="button"
+                  onClick={() => setScreenshot(null)}
+                  className="text-[11px] text-red-400 hover:underline"
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+            <label className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-[#0A0C0F] border border-dashed border-white/20 hover:border-[#F97316]/60 transition-colors cursor-pointer">
               <div className="flex items-center gap-3 min-w-0">
                 <Upload className="w-4 h-4 text-[#FB923C] shrink-0" />
                 <span className="text-xs text-slate-300 truncate">
                   {compressing
                     ? 'Compressing screenshot...'
                     : screenshot
-                    ? `Screenshot ready (${Math.round(screenshot.sizeBytes / 1024)} KB)`
-                    : 'Upload JPG, PNG, or WebP payment proof'}
+                    ? `Screenshot attached (${Math.round(screenshot.sizeBytes / 1024)} KB)`
+                    : 'Attach proof screenshot if available'}
                 </span>
               </div>
-              <span className="text-xs font-semibold text-[#FB923C] shrink-0">Choose File</span>
+              <span className="text-xs font-semibold text-[#FB923C] shrink-0">Choose</span>
               <input
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
@@ -798,7 +836,7 @@ export function DepositModal({
               <img
                 src={screenshot.dataUrl}
                 alt="Uploaded payment proof preview"
-                className="mt-3 max-h-44 rounded-lg border border-white/10 object-contain"
+                className="mt-3 max-h-40 rounded-lg border border-white/10 object-contain"
               />
             )}
           </div>
@@ -816,9 +854,9 @@ export function DepositModal({
             <button
               type="submit"
               disabled={submitting || compressing}
-              className="px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-60 text-white"
+              className="px-6 py-2.5 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-60 text-white"
             >
-              {submitting ? 'Submitting...' : 'Submit Deposit Request'}
+              {submitting ? 'Submitting...' : 'Submit'}
             </button>
           </div>
         </form>
@@ -837,7 +875,11 @@ export function WithdrawModal({
   onClose: () => void;
   onSubmitted: () => void;
 }) {
+  const [method, setMethod] = useState<PayoutMethod>('upi');
   const [upiId, setUpiId] = useState(profile.savedUpiId || '');
+  const [bankHolderName, setBankHolderName] = useState(profile.displayName || '');
+  const [bankAccountNumber, setBankAccountNumber] = useState('');
+  const [bankIfsc, setBankIfsc] = useState('');
   const [amount, setAmount] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -845,23 +887,43 @@ export function WithdrawModal({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
-    const numAmount = Number(amount);
+    const numAmount = Math.round(Number(amount));
     if (!Number.isFinite(numAmount) || numAmount < FIELD_LIMITS.WITHDRAW_MIN) {
-      setError(`Minimum withdrawal is ₹${FIELD_LIMITS.WITHDRAW_MIN}.`);
+      setError(`Minimum withdrawal is ₹${FIELD_LIMITS.WITHDRAW_MIN} (${FIELD_LIMITS.WITHDRAW_MIN} Coins).`);
       return;
     }
     if (numAmount > profile.walletBalance) {
       setError('Amount exceeds your available coin balance.');
       return;
     }
-    if (!upiId.trim().includes('@')) {
-      setError('Enter a valid UPI ID (e.g., player@upi).');
+    if (method === 'upi' && !upiId.trim().includes('@')) {
+      setError('Enter a valid UPI ID (e.g., player@fam or player@upi).');
       return;
+    }
+    if (method === 'bank') {
+      if (bankHolderName.trim().length < 2) {
+        setError('Enter the bank account holder name.');
+        return;
+      }
+      if (bankAccountNumber.trim().length < 6) {
+        setError('Enter a valid bank account number.');
+        return;
+      }
+      if (bankIfsc.trim().length < 4) {
+        setError('Enter a valid bank IFSC code.');
+        return;
+      }
     }
 
     setSubmitting(true);
     try {
-      await submitWithdrawalRequest(profile, numAmount, upiId.trim());
+      await submitWithdrawalRequest(profile, numAmount, {
+        payoutMethod: method,
+        upiId,
+        bankHolderName,
+        bankAccountNumber,
+        bankIfsc,
+      });
       onSubmitted();
     } catch (err) {
       setError(extractFriendlyError(err, 'Could not submit withdrawal request.'));
@@ -872,38 +934,50 @@ export function WithdrawModal({
 
   return (
     <ModalFrame
-      title="Withdraw Winnings"
-      subtitle="1 Coin = ₹1 · Paid directly to your UPI ID after Admin approval"
+      title="Withdraw Coins"
+      subtitle="1 Coin = ₹1 · Paid via FamPay to your UPI ID or Bank Account"
       onClose={onClose}
       maxWidth="max-w-md"
     >
       <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-[#0A0C0F] border border-white/[0.08] mb-5">
         <span className="text-xs text-slate-400">Available Balance</span>
         <span className="font-mono-num text-sm font-semibold text-[#FB923C]">
-          ₹{formatCoins(profile.walletBalance)}
+          {formatCoins(profile.walletBalance)} Coins (₹{formatCoins(profile.walletBalance)})
         </span>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
-          <label htmlFor="wd-upi" className="block text-xs font-medium text-slate-300 mb-1.5">
-            Your UPI ID
-          </label>
-          <input
-            id="wd-upi"
-            type="text"
-            required
-            maxLength={FIELD_LIMITS.UPI_ID_MAX}
-            value={upiId}
-            onChange={(e) => setUpiId(e.target.value)}
-            placeholder="yourname@upi"
-            className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
-          />
+        {/* Payout Method Toggle */}
+        <div className="grid grid-cols-2 p-1 rounded-lg bg-[#0A0C0F] border border-white/10">
+          <button
+            type="button"
+            onClick={() => {
+              setMethod('upi');
+              setError('');
+            }}
+            className={`py-2 text-xs font-semibold rounded-md transition-colors ${
+              method === 'upi' ? 'bg-[#F97316] text-white' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            UPI ID
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMethod('bank');
+              setError('');
+            }}
+            className={`py-2 text-xs font-semibold rounded-md transition-colors ${
+              method === 'bank' ? 'bg-[#F97316] text-white' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Bank Account
+          </button>
         </div>
 
         <div>
           <label htmlFor="wd-amount" className="block text-xs font-medium text-slate-300 mb-1.5">
-            Withdrawal Amount (₹)
+            Withdrawal Amount (Coins / ₹)
           </label>
           <input
             id="wd-amount"
@@ -913,14 +987,83 @@ export function WithdrawModal({
             required
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
-            placeholder="Enter amount"
+            placeholder="Enter coin amount"
             className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
           />
         </div>
 
+        {method === 'upi' ? (
+          <div>
+            <label htmlFor="wd-upi" className="block text-xs font-medium text-slate-300 mb-1.5">
+              Your UPI ID
+            </label>
+            <input
+              id="wd-upi"
+              type="text"
+              required
+              maxLength={FIELD_LIMITS.UPI_ID_MAX}
+              value={upiId}
+              onChange={(e) => setUpiId(e.target.value)}
+              placeholder="yourname@fam or yourname@upi"
+              className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
+            />
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <div>
+              <label htmlFor="wd-holder" className="block text-xs font-medium text-slate-300 mb-1.5">
+                Account Holder Name
+              </label>
+              <input
+                id="wd-holder"
+                type="text"
+                required
+                maxLength={FIELD_LIMITS.BANK_HOLDER_MAX}
+                value={bankHolderName}
+                onChange={(e) => setBankHolderName(e.target.value)}
+                placeholder="Name as on bank passbook"
+                className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="wd-acc" className="block text-xs font-medium text-slate-300 mb-1.5">
+                Bank Account Number
+              </label>
+              <input
+                id="wd-acc"
+                type="text"
+                inputMode="numeric"
+                required
+                maxLength={FIELD_LIMITS.BANK_ACCOUNT_MAX}
+                value={bankAccountNumber}
+                onChange={(e) => setBankAccountNumber(e.target.value.replace(/[^0-9]/g, ''))}
+                placeholder="Enter account number"
+                className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="wd-ifsc" className="block text-xs font-medium text-slate-300 mb-1.5">
+                IFSC Code
+              </label>
+              <input
+                id="wd-ifsc"
+                type="text"
+                required
+                maxLength={FIELD_LIMITS.BANK_IFSC_MAX}
+                value={bankIfsc}
+                onChange={(e) => setBankIfsc(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+                placeholder="e.g. SBIN0001234"
+                className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
+              />
+            </div>
+          </div>
+        )}
+
         <p className="text-xs text-slate-400 leading-relaxed">
-          Requested coins are held securely while pending. If a request is rejected by Admin, the
-          full amount is automatically refunded to your wallet.
+          Requested coins are deducted immediately while pending. If Admin rejects the request, the
+          full coin amount is refunded automatically.
         </p>
 
         {error && <p className="text-xs text-red-400">{error}</p>}
@@ -938,7 +1081,7 @@ export function WithdrawModal({
             disabled={submitting || profile.walletBalance < FIELD_LIMITS.WITHDRAW_MIN}
             className="px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-50 text-white"
           >
-            {submitting ? 'Submitting...' : 'Request Withdrawal'}
+            {submitting ? 'Submitting...' : 'Submit Withdrawal'}
           </button>
         </div>
       </form>

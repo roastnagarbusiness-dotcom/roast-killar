@@ -5,12 +5,14 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
+  Unsubscribe,
   updateDoc,
   where,
   writeBatch,
@@ -26,6 +28,7 @@ import {
   MediaAsset,
   MediaPurpose,
   PaymentSettings,
+  PayoutMethod,
   REGEX_PATTERNS,
   Registration,
   RoomCredentials,
@@ -56,6 +59,7 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
       email: (user.email || '').trim().slice(0, 180),
       ffUid: '',
       ffIgn: '',
+      phoneNumber: '',
       savedUpiId: '',
       walletBalance: 0,
       totalWinnings: 0,
@@ -83,12 +87,22 @@ export async function checkIsAdmin(): Promise<boolean> {
 
 export async function updatePlayerProfile(
   uid: string,
-  updates: { displayName: string; ffUid: string; ffIgn: string; savedUpiId: string }
+  updates: {
+    displayName: string;
+    phoneNumber?: string;
+    ffUid: string;
+    ffIgn: string;
+    savedUpiId: string;
+  }
 ): Promise<void> {
   const path = `users/${uid}`;
   try {
     await updateDoc(doc(db, 'users', uid), {
       displayName: updates.displayName.trim().slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX),
+      phoneNumber: (updates.phoneNumber || '')
+        .trim()
+        .replace(/[^0-9+\-\s]/g, '')
+        .slice(0, FIELD_LIMITS.PHONE_MAX),
       ffUid: updates.ffUid.trim().replace(/[^0-9]/g, '').slice(0, FIELD_LIMITS.FF_UID_MAX),
       ffIgn: updates.ffIgn.trim().slice(0, FIELD_LIMITS.FF_IGN_MAX),
       savedUpiId: updates.savedUpiId.trim().slice(0, FIELD_LIMITS.UPI_ID_MAX),
@@ -519,32 +533,34 @@ export async function submitDepositRequest(
   userProfile: UserProfile,
   amount: number,
   utr: string,
-  screenshotDataUrl: string,
-  screenshotMimeType: AllowedMimeType
+  screenshotDataUrl?: string,
+  screenshotMimeType?: AllowedMimeType
 ): Promise<string> {
   const cleanAmount = Math.round(amount);
   const cleanUtr = utr.trim();
   if (cleanAmount < FIELD_LIMITS.DEPOSIT_MIN || cleanAmount > FIELD_LIMITS.DEPOSIT_MAX) {
-    throw new Error(`Deposit amount must be between ${FIELD_LIMITS.DEPOSIT_MIN} and ${FIELD_LIMITS.DEPOSIT_MAX} coins.`);
+    throw new Error(
+      `Deposit amount must be between ₹${FIELD_LIMITS.DEPOSIT_MIN} and ₹${FIELD_LIMITS.DEPOSIT_MAX}.`
+    );
   }
   if (!REGEX_PATTERNS.UTR_12.test(cleanUtr)) {
-    throw new Error('UTR / Transaction ID must be exactly 12 numeric digits.');
-  }
-  if (!screenshotDataUrl) {
-    throw new Error('Please upload your payment screenshot.');
+    throw new Error('UTR / Reference Number must be exactly 12 numeric digits.');
   }
 
-  const mediaId = makeSafeId('proof');
+  const hasScreenshot = Boolean(screenshotDataUrl && screenshotMimeType);
+  const mediaId = hasScreenshot ? makeSafeId('proof') : '';
   const depositId = makeSafeId('dep');
   try {
     const batch = writeBatch(db);
-    batch.set(doc(db, 'media', mediaId), {
-      ownerId: userProfile.uid,
-      purpose: 'deposit_screenshot',
-      mimeType: screenshotMimeType,
-      dataUrl: screenshotDataUrl.slice(0, FIELD_LIMITS.MEDIA_DATA_URL_MAX),
-      createdAt: serverTimestamp(),
-    });
+    if (hasScreenshot && screenshotDataUrl && screenshotMimeType) {
+      batch.set(doc(db, 'media', mediaId), {
+        ownerId: userProfile.uid,
+        purpose: 'deposit_screenshot',
+        mimeType: screenshotMimeType,
+        dataUrl: screenshotDataUrl.slice(0, FIELD_LIMITS.MEDIA_DATA_URL_MAX),
+        createdAt: serverTimestamp(),
+      });
+    }
     batch.set(doc(db, 'deposits', depositId), {
       userId: userProfile.uid,
       playerName: userProfile.displayName.slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX),
@@ -564,18 +580,52 @@ export async function submitDepositRequest(
   }
 }
 
+export interface WithdrawalPayoutInput {
+  payoutMethod: PayoutMethod;
+  upiId?: string;
+  bankHolderName?: string;
+  bankAccountNumber?: string;
+  bankIfsc?: string;
+}
+
 export async function submitWithdrawalRequest(
   userProfile: UserProfile,
   amount: number,
-  upiId: string
+  payout: WithdrawalPayoutInput
 ): Promise<string> {
   const cleanAmount = Math.round(amount);
-  const cleanUpi = upiId.trim().slice(0, FIELD_LIMITS.UPI_ID_MAX);
+  const method: PayoutMethod = payout.payoutMethod === 'bank' ? 'bank' : 'upi';
+  const cleanUpi = (payout.upiId || '').trim().slice(0, FIELD_LIMITS.UPI_ID_MAX);
+  const cleanHolder = (payout.bankHolderName || '').trim().slice(0, FIELD_LIMITS.BANK_HOLDER_MAX);
+  const cleanAccount = (payout.bankAccountNumber || '')
+    .trim()
+    .replace(/[^0-9A-Za-z]/g, '')
+    .slice(0, FIELD_LIMITS.BANK_ACCOUNT_MAX);
+  const cleanIfsc = (payout.bankIfsc || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, FIELD_LIMITS.BANK_IFSC_MAX);
+
   if (cleanAmount < FIELD_LIMITS.WITHDRAW_MIN || cleanAmount > FIELD_LIMITS.WITHDRAW_MAX) {
-    throw new Error(`Withdrawal amount must be between ₹${FIELD_LIMITS.WITHDRAW_MIN} and ₹${FIELD_LIMITS.WITHDRAW_MAX}.`);
+    throw new Error(
+      `Withdrawal amount must be between ₹${FIELD_LIMITS.WITHDRAW_MIN} and ₹${FIELD_LIMITS.WITHDRAW_MAX}.`
+    );
   }
-  if (cleanUpi.length < FIELD_LIMITS.UPI_ID_MIN || !cleanUpi.includes('@')) {
-    throw new Error('Please enter a valid UPI ID (e.g., name@upi).');
+  if (method === 'upi') {
+    if (cleanUpi.length < FIELD_LIMITS.UPI_ID_MIN || !cleanUpi.includes('@')) {
+      throw new Error('Please enter a valid UPI ID (e.g., name@fam or name@upi).');
+    }
+  } else {
+    if (cleanHolder.length < 2) {
+      throw new Error('Please enter the bank account holder name.');
+    }
+    if (cleanAccount.length < 6) {
+      throw new Error('Please enter a valid bank account number.');
+    }
+    if (cleanIfsc.length < 4) {
+      throw new Error('Please enter a valid IFSC code.');
+    }
   }
 
   const withdrawalId = makeSafeId('wd');
@@ -583,6 +633,11 @@ export async function submitWithdrawalRequest(
   const uRef = doc(db, 'users', userProfile.uid);
   const wRef = doc(db, 'withdrawals', withdrawalId);
   const txRef = doc(db, 'walletTransactions', holdTxId);
+
+  const labelSuffix =
+    method === 'bank'
+      ? `Bank ****${cleanAccount.slice(-4)} / ${cleanIfsc}`
+      : cleanUpi;
 
   try {
     await runTransaction(db, async (tx) => {
@@ -598,7 +653,7 @@ export async function submitWithdrawalRequest(
         type: 'withdrawal_hold',
         amount: cleanAmount,
         direction: 'debit',
-        label: `Withdrawal Request (${cleanUpi})`.slice(0, 140),
+        label: `Withdrawal Request (${labelSuffix})`.slice(0, 140),
         tournamentId: '',
         refId: withdrawalId,
         createdAt: serverTimestamp(),
@@ -609,7 +664,11 @@ export async function submitWithdrawalRequest(
         playerName: uData.displayName.slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX),
         playerEmail: uData.email.slice(0, 180),
         amount: cleanAmount,
-        upiId: cleanUpi,
+        payoutMethod: method,
+        upiId: method === 'upi' ? cleanUpi : '',
+        bankHolderName: method === 'bank' ? cleanHolder : '',
+        bankAccountNumber: method === 'bank' ? cleanAccount : '',
+        bankIfsc: method === 'bank' ? cleanIfsc : '',
         status: 'pending',
         adminNote: '',
         holdTxId,
@@ -664,7 +723,7 @@ export async function approveDepositAtomic(deposit: DepositRequest, note = ''): 
         type: 'deposit',
         amount: dData.amount,
         direction: 'credit',
-        label: `Deposit Approved · UTR ${dData.utr}`.slice(0, 140),
+        label: `Deposit Approved · +${dData.amount} Coins · UTR ${dData.utr}`.slice(0, 140),
         tournamentId: '',
         refId: deposit.id,
         createdAt: serverTimestamp(),
@@ -900,6 +959,183 @@ export async function fetchAllWithdrawals(): Promise<WithdrawalRequest[]> {
     return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WithdrawalRequest, 'id'>) }));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export function subscribeAllDeposits(
+  onData: (rows: DepositRequest[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, 'deposits'), orderBy('createdAt', 'desc'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DepositRequest, 'id'>) })));
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribeAllWithdrawals(
+  onData: (rows: WithdrawalRequest[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, 'withdrawals'), orderBy('createdAt', 'desc'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WithdrawalRequest, 'id'>) })));
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribePendingDepositCount(onCount: (count: number) => void): Unsubscribe {
+  const q = query(
+    collection(db, 'deposits'),
+    where('status', '==', 'pending'),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snap) => onCount(snap.size),
+    () => onCount(0)
+  );
+}
+
+export async function fetchAllUsers(): Promise<UserProfile[]> {
+  const path = 'users';
+  try {
+    const q = query(collection(db, path), limit(200));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as UserProfile)
+      .sort((a, b) => (a.displayName || '').localeCompare(b.displayName || ''));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function sendCoinsToUserAtomic(
+  userId: string,
+  amount: number,
+  note = ''
+): Promise<{ newBalance: number }> {
+  const cleanAmount = Math.round(amount);
+  if (!Number.isFinite(cleanAmount) || cleanAmount < 1 || cleanAmount > 100000) {
+    throw new Error('Enter a valid coin amount between 1 and 1,00,000.');
+  }
+  const uRef = doc(db, 'users', userId);
+  const txId = makeSafeId('win');
+  const txRef = doc(db, 'walletTransactions', txId);
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const uSnap = await tx.get(uRef);
+      if (!uSnap.exists()) throw new Error('Player wallet not found.');
+      const uData = uSnap.data() as UserProfile;
+      const newBalance = (uData.walletBalance || 0) + cleanAmount;
+
+      tx.update(uRef, {
+        walletBalance: newBalance,
+        totalWinnings: (uData.totalWinnings || 0) + cleanAmount,
+        updatedAt: serverTimestamp(),
+      });
+
+      const cleanNote = note.trim();
+      tx.set(txRef, {
+        userId,
+        type: 'prize_win',
+        amount: cleanAmount,
+        direction: 'credit',
+        label: (cleanNote ? `Winner Bonus: ${cleanNote}` : 'Coins Sent by Admin').slice(0, 140),
+        tournamentId: '',
+        refId: txId,
+        createdAt: serverTimestamp(),
+      });
+
+      return { newBalance };
+    });
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('not found')) throw err;
+    handleFirestoreError(err, OperationType.WRITE, `users/${userId}`);
+  }
+}
+
+export async function refundPlayerEntryAtomic(
+  tournament: Tournament,
+  registration: Registration
+): Promise<void> {
+  const tRef = doc(db, 'tournaments', tournament.id);
+  const regRef = doc(db, 'tournaments', tournament.id, 'registrations', registration.userId);
+  const uRef = doc(db, 'users', registration.userId);
+  const txId = makeSafeId('mrfnd');
+  const txRef = doc(db, 'walletTransactions', txId);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const [tSnap, regSnap, uSnap] = await Promise.all([
+        tx.get(tRef),
+        tx.get(regRef),
+        tx.get(uRef),
+      ]);
+      if (!regSnap.exists()) throw new Error('Player registration not found.');
+      const regData = regSnap.data() as Registration;
+      if (regData.payoutStatus === 'refunded') {
+        throw new Error('This player has already been refunded.');
+      }
+      if (!uSnap.exists()) throw new Error('Player wallet not found.');
+
+      const refundAmount = Math.max(0, Number(regData.entryPaid) || 0);
+      const uData = uSnap.data() as UserProfile;
+
+      tx.update(regRef, {
+        payoutStatus: 'refunded',
+        updatedAt: serverTimestamp(),
+      });
+
+      if (tSnap.exists()) {
+        const tData = tSnap.data() as Omit<Tournament, 'id'>;
+        tx.update(tRef, {
+          filledSlots: Math.max(0, (tData.filledSlots || 0) - 1),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (refundAmount > 0) {
+        tx.update(uRef, {
+          walletBalance: (uData.walletBalance || 0) + refundAmount,
+          updatedAt: serverTimestamp(),
+        });
+
+        tx.set(txRef, {
+          userId: registration.userId,
+          type: 'entry_refund',
+          amount: refundAmount,
+          direction: 'credit',
+          label: `Match Refund: ${tournament.title}`.slice(0, 140),
+          tournamentId: tournament.id,
+          refId: tournament.id,
+          createdAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('already been refunded') || err.message.includes('not found'))
+    ) {
+      throw err;
+    }
+    handleFirestoreError(
+      err,
+      OperationType.WRITE,
+      `tournaments/${tournament.id}/registrations/${registration.userId}`
+    );
   }
 }
 

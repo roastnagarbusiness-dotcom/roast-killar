@@ -62,7 +62,7 @@ service cloud.firestore {
           'totalWinnings', 'matchesPlayed', 'role', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'uid', 'displayName', 'email', 'ffUid', 'ffIgn',
+          'uid', 'displayName', 'email', 'ffUid', 'ffIgn', 'phoneNumber',
           'savedUpiId', 'walletBalance', 'totalWinnings',
           'matchesPlayed', 'role', 'lastTxId', 'createdAt', 'updatedAt'
         ]) &&
@@ -71,6 +71,7 @@ service cloud.firestore {
         isValidString(data.email, 3, 180) &&
         (!('ffUid' in data) || isValidString(data.ffUid, 0, 20)) &&
         (!('ffIgn' in data) || isValidString(data.ffIgn, 0, 40)) &&
+        (!('phoneNumber' in data) || isValidString(data.phoneNumber, 0, 20)) &&
         (!('savedUpiId' in data) || isValidString(data.savedUpiId, 0, 100)) &&
         (!('lastTxId' in data) || isValidId(data.lastTxId)) &&
         isNonNegNumber(data.walletBalance, 10000000) &&
@@ -175,7 +176,7 @@ service cloud.firestore {
         isNonNegNumber(data.rank, 100) &&
         isNonNegNumber(data.rankPrize, 10000000) &&
         isNonNegNumber(data.totalPrize, 10000000) &&
-        data.payoutStatus in ['pending', 'paid', 'no_prize'] &&
+        data.payoutStatus in ['pending', 'paid', 'no_prize', 'refunded'] &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -208,7 +209,7 @@ service cloud.firestore {
         isPosNumber(data.amount, 10, 50000) &&
         isValidString(data.utr, 12, 12) &&
         data.utr.matches('^[0-9]{12}$') &&
-        isValidString(data.screenshotMediaId, 1, 128) &&
+        isValidString(data.screenshotMediaId, 0, 128) &&
         data.status in ['pending', 'approved', 'rejected'] &&
         isValidString(data.adminNote, 0, 240) &&
         data.createdAt is timestamp &&
@@ -223,14 +224,26 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'userId', 'playerName', 'playerEmail', 'amount',
-          'upiId', 'status', 'adminNote', 'holdTxId',
+          'payoutMethod', 'upiId', 'bankHolderName', 'bankAccountNumber',
+          'bankIfsc', 'status', 'adminNote', 'holdTxId',
           'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.userId) &&
         isValidString(data.playerName, 1, 80) &&
         isValidString(data.playerEmail, 3, 180) &&
         isPosNumber(data.amount, 10, 50000) &&
-        isValidString(data.upiId, 5, 100) &&
+        (!('payoutMethod' in data) || data.payoutMethod in ['upi', 'bank']) &&
+        isValidString(data.upiId, 0, 100) &&
+        (!('bankHolderName' in data) || isValidString(data.bankHolderName, 0, 80)) &&
+        (!('bankAccountNumber' in data) || isValidString(data.bankAccountNumber, 0, 32)) &&
+        (!('bankIfsc' in data) || isValidString(data.bankIfsc, 0, 16)) &&
+        (
+          (data.upiId.size() >= 5) ||
+          (('payoutMethod' in data && data.payoutMethod == 'bank') &&
+            ('bankHolderName' in data && data.bankHolderName.size() >= 2) &&
+            ('bankAccountNumber' in data && data.bankAccountNumber.size() >= 6) &&
+            ('bankIfsc' in data && data.bankIfsc.size() >= 4))
+        ) &&
         data.status in ['pending', 'approved', 'rejected'] &&
         isValidString(data.adminNote, 0, 240) &&
         isValidId(data.holdTxId) &&
@@ -248,7 +261,7 @@ service cloud.firestore {
           'tournamentId', 'refId', 'createdAt'
         ]) &&
         isValidId(data.userId) &&
-        data.type in ['deposit', 'entry_fee', 'prize_win', 'withdrawal_hold', 'withdrawal_refund'] &&
+        data.type in ['deposit', 'entry_fee', 'entry_refund', 'prize_win', 'withdrawal_hold', 'withdrawal_refund'] &&
         isNonNegNumber(data.amount, 10000000) &&
         data.direction in ['credit', 'debit'] &&
         isValidString(data.label, 1, 140) &&
@@ -309,7 +322,7 @@ service cloud.firestore {
           (isAdmin() &&
             incoming().diff(existing()).affectedKeys().hasOnly(['walletBalance', 'totalWinnings', 'updatedAt'])) ||
           (isOwner(userId) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'ffUid', 'ffIgn', 'savedUpiId', 'updatedAt'])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phoneNumber', 'ffUid', 'ffIgn', 'savedUpiId', 'updatedAt'])) ||
           (isOwner(userId) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['walletBalance', 'matchesPlayed', 'lastTxId', 'updatedAt']) &&
             isValidAtomicUserDebit(userId))
@@ -466,6 +479,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
+          incoming().screenshotMediaId == '' ||
           (exists(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)) &&
             get(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)).data.ownerId == request.auth.uid) ||
           (existsAfter(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)) &&

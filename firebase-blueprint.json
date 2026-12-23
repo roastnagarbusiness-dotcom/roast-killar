@@ -10,6 +10,7 @@
         "email": { "type": "string", "format": "email", "maxLength": 180 },
         "ffUid": { "type": "string", "maxLength": 20 },
         "ffIgn": { "type": "string", "maxLength": 40 },
+        "phoneNumber": { "type": "string", "maxLength": 20 },
         "savedUpiId": { "type": "string", "maxLength": 100 },
         "walletBalance": { "type": "number" },
         "totalWinnings": { "type": "number" },
@@ -132,7 +133,7 @@
         "rank": { "type": "number" },
         "rankPrize": { "type": "number" },
         "totalPrize": { "type": "number" },
-        "payoutStatus": { "type": "string", "enum": ["pending", "paid", "no_prize"] },
+        "payoutStatus": { "type": "string", "enum": ["pending", "paid", "no_prize", "refunded"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -187,14 +188,18 @@
     },
     "WithdrawalRequest": {
       "title": "WithdrawalRequest",
-      "description": "Player UPI withdrawal request (coins deducted on submit, refunded on reject).",
+      "description": "Player UPI or Bank withdrawal request (coins deducted on submit, refunded on reject).",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "maxLength": 128 },
         "playerName": { "type": "string", "maxLength": 80 },
         "playerEmail": { "type": "string", "maxLength": 180 },
         "amount": { "type": "number" },
-        "upiId": { "type": "string", "minLength": 5, "maxLength": 100 },
+        "payoutMethod": { "type": "string", "enum": ["upi", "bank"] },
+        "upiId": { "type": "string", "maxLength": 100 },
+        "bankHolderName": { "type": "string", "maxLength": 80 },
+        "bankAccountNumber": { "type": "string", "maxLength": 32 },
+        "bankIfsc": { "type": "string", "maxLength": 16 },
         "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
         "adminNote": { "type": "string", "maxLength": 240 },
         "holdTxId": { "type": "string", "maxLength": 128 },
@@ -211,7 +216,7 @@
         "userId": { "type": "string", "maxLength": 128 },
         "type": {
           "type": "string",
-          "enum": ["deposit", "entry_fee", "prize_win", "withdrawal_hold", "withdrawal_refund"]
+          "enum": ["deposit", "entry_fee", "entry_refund", "prize_win", "withdrawal_hold", "withdrawal_refund"]
         },
         "amount": { "type": "number" },
         "direction": { "type": "string", "enum": ["credit", "debit"] },

@@ -9,9 +9,15 @@ interface HeaderProps {
   activeView: ActiveView;
   onNavigate: (view: ActiveView) => void;
   onOpenSupport: () => void;
+  pendingDepositCount?: number;
 }
 
-export function Header({ activeView, onNavigate, onOpenSupport }: HeaderProps) {
+export function Header({
+  activeView,
+  onNavigate,
+  onOpenSupport,
+  pendingDepositCount = 0,
+}: HeaderProps) {
   const { user, profile, isAdmin, signingIn, signInWithGoogle, logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -50,13 +56,18 @@ export function Header({ activeView, onNavigate, onOpenSupport }: HeaderProps) {
                 key={item.id}
                 type="button"
                 onClick={() => handleSelect(item.id)}
-                className={`relative py-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative py-1 inline-flex items-center gap-1.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
                   isActive
                     ? 'text-white'
                     : 'text-slate-400 hover:text-slate-100'
                 }`}
               >
-                {item.label}
+                <span>{item.label}</span>
+                {item.id === 'command' && pendingDepositCount > 0 && (
+                  <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-mono-num font-bold rounded-full bg-[#F97316] text-white">
+                    {pendingDepositCount}
+                  </span>
+                )}
                 {isActive && (
                   <span
                     className="absolute left-0 right-0 -bottom-[21px] h-[2px] bg-[#F97316]"
@@ -128,13 +139,18 @@ export function Header({ activeView, onNavigate, onOpenSupport }: HeaderProps) {
               key={item.id}
               type="button"
               onClick={() => handleSelect(item.id)}
-              className={`w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
                 activeView === item.id
                   ? 'bg-[#F97316]/15 text-[#FB923C]'
                   : 'text-slate-300 hover:bg-white/5 hover:text-white'
               }`}
             >
-              {item.label}
+              <span>{item.label}</span>
+              {item.id === 'command' && pendingDepositCount > 0 && (
+                <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 text-[11px] font-mono-num font-bold rounded-full bg-[#F97316] text-white">
+                  {pendingDepositCount}
+                </span>
+              )}
             </button>
           ))}
           <button

@@ -1,18 +1,25 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
 import {
+  Bell,
   Check,
+  Coins,
   Copy,
   Image as ImageIcon,
   KeyRound,
   Plus,
+  RotateCcw,
+  Search,
+  Send,
   Sparkles,
   Trash2,
   Trophy,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 import {
   BUILT_IN_BANNERS,
+  DEFAULT_FAMPAY_UPI,
   DEFAULT_MATCH_RULES,
   DepositRequest,
   FIELD_LIMITS,
@@ -20,6 +27,7 @@ import {
   Registration,
   Tournament,
   TournamentMode,
+  UserProfile,
   WithdrawalRequest,
 } from '../types';
 import {
@@ -29,15 +37,20 @@ import {
   deleteTournament,
   distributeMatchResultsAtomic,
   fetchAllDeposits,
+  fetchAllUsers,
   fetchAllWithdrawals,
   fetchPaymentSettings,
   fetchRoomCredentials,
   fetchTournamentRegistrations,
+  refundPlayerEntryAtomic,
   rejectDepositAtomic,
   rejectWithdrawalAtomic,
   savePaymentSettings,
   saveRoomCredentials,
   seedStarterTournaments,
+  sendCoinsToUserAtomic,
+  subscribeAllDeposits,
+  subscribeAllWithdrawals,
   updateTournamentStatus,
 } from '../lib/db';
 import { extractFriendlyError } from '../lib/firebase';
@@ -52,7 +65,7 @@ import {
 import { CompressedImage, compressImageFile } from '../lib/imageUtils';
 import { ArenaImage } from './ArenaImage';
 
-type AdminTab = 'matches' | 'create' | 'requests' | 'payments';
+type AdminTab = 'matches' | 'create' | 'deposits' | 'withdraws' | 'send-coins' | 'payments';
 
 interface AdminCommandPanelProps {
   adminUid: string;
@@ -131,6 +144,19 @@ export function AdminCommandPanel({
   const [loadingRegs, setLoadingRegs] = useState(false);
   const [distributing, setDistributing] = useState(false);
 
+  /* ── Joined Players & Refund Modal State ── */
+  const [playersTarget, setPlayersTarget] = useState<Tournament | null>(null);
+  const [playersRegs, setPlayersRegs] = useState<Registration[]>([]);
+  const [loadingPlayers, setLoadingPlayers] = useState(false);
+  const [refundingUid, setRefundingUid] = useState<string | null>(null);
+
+  /* ── Send Coins to Winner State ── */
+  const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
+  const [loadingUsers, setLoadingUsers] = useState(false);
+  const [userSearch, setUserSearch] = useState('');
+  const [coinInputs, setCoinInputs] = useState<Record<string, { amount: string; note: string }>>({});
+  const [sendingUid, setSendingUid] = useState<string | null>(null);
+
   const loadRequests = useCallback(async () => {
     setLoadingReq(true);
     try {
@@ -144,6 +170,18 @@ export function AdminCommandPanel({
     }
   }, [showToast]);
 
+  const loadUsers = useCallback(async () => {
+    setLoadingUsers(true);
+    try {
+      const users = await fetchAllUsers();
+      setAllUsers(users);
+    } catch (err) {
+      showToast('err', extractFriendlyError(err, 'Could not load player list.'));
+    } finally {
+      setLoadingUsers(false);
+    }
+  }, [showToast]);
+
   const loadPayments = useCallback(async () => {
     try {
       const s = await fetchPaymentSettings();
@@ -153,12 +191,34 @@ export function AdminCommandPanel({
     }
   }, [showToast]);
 
+  // Real-time listeners for instant deposit alerts & withdraw updates
   useEffect(() => {
-    void loadRequests();
-    void loadPayments();
-  }, [loadRequests, loadPayments]);
+    const unsubDeps = subscribeAllDeposits(
+      (rows) => setDeposits(rows),
+      (err) => showToast('err', extractFriendlyError(err, 'Real-time deposit listener error.'))
+    );
+    const unsubWds = subscribeAllWithdrawals(
+      (rows) => setWithdrawals(rows),
+      (err) => showToast('err', extractFriendlyError(err, 'Real-time withdraw listener error.'))
+    );
+    return () => {
+      unsubDeps();
+      unsubWds();
+    };
+  }, [showToast]);
 
-  const pendingDepCount = deposits.filter((d) => d.status === 'pending').length;
+  useEffect(() => {
+    void loadPayments();
+  }, [loadPayments]);
+
+  useEffect(() => {
+    if (tab === 'send-coins' && allUsers.length === 0) {
+      void loadUsers();
+    }
+  }, [tab, allUsers.length, loadUsers]);
+
+  const pendingDeposits = deposits.filter((d) => d.status === 'pending');
+  const pendingDepCount = pendingDeposits.length;
   const pendingWdCount = withdrawals.filter((w) => w.status === 'pending').length;
 
   async function handleCopy(text: string, key: string) {
@@ -298,7 +358,8 @@ export function AdminCommandPanel({
     if (!resultTarget) return;
     setDistributing(true);
     try {
-      const rows = resultRegs.map((reg) => {
+      const activeRegs = resultRegs.filter((reg) => reg.payoutStatus !== 'refunded');
+      const rows = activeRegs.map((reg) => {
         const entry = resultInputs[reg.userId] || { kills: '0', rank: '0', rankPrize: '0' };
         return {
           registration: reg,
@@ -315,6 +376,68 @@ export function AdminCommandPanel({
       showToast('err', extractFriendlyError(err, 'Could not distribute match prizes.'));
     } finally {
       setDistributing(false);
+    }
+  }
+
+  /* ── Handlers: Joined Players & Refund ── */
+  async function openPlayersModal(t: Tournament) {
+    setPlayersTarget(t);
+    setLoadingPlayers(true);
+    try {
+      const regs = await fetchTournamentRegistrations(t.id);
+      setPlayersRegs(regs);
+    } catch (err) {
+      showToast('err', extractFriendlyError(err, 'Could not load joined players.'));
+    } finally {
+      setLoadingPlayers(false);
+    }
+  }
+
+  async function handleRefundPlayer(reg: Registration) {
+    if (!playersTarget) return;
+    setRefundingUid(reg.userId);
+    try {
+      await refundPlayerEntryAtomic(playersTarget, reg);
+      setPlayersRegs((prev) =>
+        prev.map((r) => (r.userId === reg.userId ? { ...r, payoutStatus: 'refunded' } : r))
+      );
+      await onRefreshTournaments();
+      showToast('ok', `Refunded ₹${formatCoins(reg.entryPaid)} to ${reg.ffIgn}'s wallet.`);
+    } catch (err) {
+      showToast('err', extractFriendlyError(err, 'Could not refund player.'));
+    } finally {
+      setRefundingUid(null);
+    }
+  }
+
+  /* ── Handlers: Send Coins to Winner ── */
+  async function handleSendCoins(u: UserProfile) {
+    const input = coinInputs[u.uid] || { amount: '', note: '' };
+    const amt = Math.round(Number(input.amount));
+    if (!Number.isFinite(amt) || amt < 1) {
+      showToast('err', 'Enter a valid coin amount (minimum 1).');
+      return;
+    }
+    setSendingUid(u.uid);
+    try {
+      const res = await sendCoinsToUserAtomic(u.uid, amt, input.note);
+      setAllUsers((prev) =>
+        prev.map((p) =>
+          p.uid === u.uid
+            ? {
+                ...p,
+                walletBalance: res.newBalance,
+                totalWinnings: (p.totalWinnings || 0) + amt,
+              }
+            : p
+        )
+      );
+      setCoinInputs((prev) => ({ ...prev, [u.uid]: { amount: '', note: '' } }));
+      showToast('ok', `Sent ${formatCoins(amt)} Coins to ${u.displayName}.`);
+    } catch (err) {
+      showToast('err', extractFriendlyError(err, 'Could not send coins.'));
+    } finally {
+      setSendingUid(null);
     }
   }
 
@@ -396,12 +519,11 @@ export function AdminCommandPanel({
       const note = adminNotes[dep.id] || '';
       if (action === 'approve') {
         await approveDepositAtomic(dep, note);
-        showToast('ok', `Approved ₹${dep.amount} deposit for ${dep.playerName}.`);
+        showToast('ok', `Accepted! Added ${formatCoins(dep.amount)} Coins to ${dep.playerName}.`);
       } else {
         await rejectDepositAtomic(dep, note);
         showToast('ok', `Rejected deposit request for ${dep.playerName}.`);
       }
-      await loadRequests();
     } catch (err) {
       showToast('err', extractFriendlyError(err, 'Action failed.'));
     } finally {
@@ -415,12 +537,11 @@ export function AdminCommandPanel({
       const note = adminNotes[wd.id] || '';
       if (action === 'approve') {
         await approveWithdrawalAtomic(wd, note);
-        showToast('ok', `Marked ₹${wd.amount} payout as paid.`);
+        showToast('ok', `Marked ₹${formatCoins(wd.amount)} payout as Paid.`);
       } else {
         await rejectWithdrawalAtomic(wd, note);
-        showToast('ok', `Rejected withdrawal and refunded ₹${wd.amount} to player wallet.`);
+        showToast('ok', `Rejected withdrawal and refunded ${formatCoins(wd.amount)} Coins.`);
       }
-      await loadRequests();
     } catch (err) {
       showToast('err', extractFriendlyError(err, 'Action failed.'));
     } finally {
@@ -429,20 +550,35 @@ export function AdminCommandPanel({
   }
 
   const visibleDeposits =
-    reqFilter === 'pending' ? deposits.filter((d) => d.status === 'pending') : deposits;
+    reqFilter === 'pending' ? pendingDeposits : deposits;
   const visibleWithdrawals =
     reqFilter === 'pending' ? withdrawals.filter((w) => w.status === 'pending') : withdrawals;
+
+  const filteredUsers = (() => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return allUsers.slice(0, 20);
+    return allUsers.filter((u) => {
+      return (
+        (u.displayName || '').toLowerCase().includes(q) ||
+        (u.phoneNumber || '').toLowerCase().includes(q) ||
+        (u.uid || '').toLowerCase().includes(q) ||
+        (u.ffUid || '').toLowerCase().includes(q) ||
+        (u.ffIgn || '').toLowerCase().includes(q) ||
+        (u.email || '').toLowerCase().includes(q)
+      );
+    });
+  })();
 
   return (
     <section className="max-w-[1280px] mx-auto px-4 sm:px-6 py-10 space-y-6">
       {/* Command Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-white/[0.08] pb-5">
+      <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4 border-b border-white/[0.08] pb-5">
         <div>
           <h1 className="font-display text-4xl font-extrabold tracking-wide text-white">
             COMMAND Panel
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Manage tournaments, room credentials, deposits, withdrawals, results, and payment QR.
+            Real-time FamPay deposits, match refunds, winner coin transfers, withdrawals, and rooms.
           </p>
         </div>
 
@@ -450,27 +586,108 @@ export function AdminCommandPanel({
           {(
             [
               { id: 'matches', label: `Matches (${tournaments.length})` },
-              { id: 'create', label: 'Create Tournament' },
+              { id: 'create', label: 'Create' },
               {
-                id: 'requests',
-                label: `Requests (${pendingDepCount + pendingWdCount})`,
+                id: 'deposits',
+                label: 'Deposits',
+                badge: pendingDepCount,
               },
+              {
+                id: 'withdraws',
+                label: 'Withdraw Requests',
+                badge: pendingWdCount,
+              },
+              { id: 'send-coins', label: 'Send Coins' },
               { id: 'payments', label: 'Payment Settings' },
-            ] as const
+            ] as Array<{ id: AdminTab; label: string; badge?: number }>
           ).map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                 tab === item.id ? 'bg-[#F97316] text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
-              {item.label}
+              <span>{item.label}</span>
+              {item.badge && item.badge > 0 ? (
+                <span
+                  className={`inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-mono-num font-bold rounded-full ${
+                    tab === item.id ? 'bg-white text-[#0A0C0F]' : 'bg-[#F97316] text-white'
+                  }`}
+                >
+                  {item.badge}
+                </span>
+              ) : null}
             </button>
           ))}
         </div>
       </div>
+
+      {/* Real-Time Instant Deposit Notification Alert Banner */}
+      {pendingDeposits.length > 0 && (
+        <div
+          role="alert"
+          className="bg-[#181410] border border-[#F97316]/50 rounded-xl p-4 space-y-3"
+        >
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#FB923C]">
+            <Bell className="w-4 h-4" />
+            <span>
+              Instant Deposit Alerts ({pendingDeposits.length} Pending)
+            </span>
+          </div>
+          <div className="space-y-2.5">
+            {pendingDeposits.map((dep) => (
+              <div
+                key={dep.id}
+                className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-3 rounded-lg bg-[#0A0C0F] border border-white/[0.08]"
+              >
+                <div className="text-sm text-white min-w-0">
+                  <span className="font-semibold text-[#FB923C]">New Deposit Request: </span>
+                  <span className="font-medium">{dep.playerName}</span> paid{' '}
+                  <span className="font-mono-num font-bold text-emerald-400">
+                    ₹{formatCoins(dep.amount)}
+                  </span>{' '}
+                  - UTR:{' '}
+                  <span className="font-mono-num font-semibold text-white">{dep.utr}</span>
+                  <span className="block sm:inline sm:ml-2 text-xs text-slate-500">
+                    {formatDateTimeShort(dep.createdAt)}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {dep.screenshotMediaId && (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMediaId(dep.screenshotMediaId)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-white/15 text-slate-200 hover:bg-white/[0.05]"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      Proof
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busyId === dep.id}
+                    onClick={() => void handleDepositAction(dep, 'approve')}
+                    className="px-3.5 py-1.5 text-xs font-semibold rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white"
+                  >
+                    {busyId === dep.id ? 'Processing...' : 'Accept'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === dep.id}
+                    onClick={() => void handleDepositAction(dep, 'reject')}
+                    className="px-3.5 py-1.5 text-xs font-semibold rounded-md border border-red-500/40 text-red-300 hover:bg-red-500/15 disabled:opacity-50"
+                  >
+                    Reject
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Floating Toast (always visible on mobile & desktop) */}
       {toast && (
@@ -612,6 +829,15 @@ export function AdminCommandPanel({
                       </td>
                       <td className="py-3.5 px-5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void openPlayersModal(t)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-md bg-[#181C24] hover:bg-[#1F242E] border border-white/10 text-slate-200"
+                            title="View joined players and refund entry fee"
+                          >
+                            <Users className="w-3.5 h-3.5" />
+                            Players
+                          </button>
                           <button
                             type="button"
                             onClick={() => void openRoomEditor(t)}
@@ -911,9 +1137,9 @@ export function AdminCommandPanel({
         </form>
       )}
 
-      {/* ─────────────── TAB 3: DEPOSIT & WITHDRAWAL REQUESTS ─────────────── */}
-      {tab === 'requests' && (
-        <div className="space-y-6">
+      {/* ─────────────── TAB 3: DEPOSITS QUEUE ─────────────── */}
+      {tab === 'deposits' && (
+        <div className="space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="inline-flex items-center p-1 rounded-lg bg-[#12151B] border border-white/[0.08]">
               <button
@@ -923,7 +1149,7 @@ export function AdminCommandPanel({
                   reqFilter === 'pending' ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                Pending Only ({pendingDepCount + pendingWdCount})
+                Pending Only ({pendingDepCount})
               </button>
               <button
                 type="button"
@@ -932,7 +1158,7 @@ export function AdminCommandPanel({
                   reqFilter === 'all' ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                All History
+                All History ({deposits.length})
               </button>
             </div>
             <button
@@ -941,14 +1167,13 @@ export function AdminCommandPanel({
               disabled={loadingReq}
               className="px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-white/12 text-slate-300 hover:bg-white/[0.05]"
             >
-              Refresh
+              Sync
             </button>
           </div>
 
-          {/* Deposit Queue */}
           <div className="bg-[#12151B] border border-white/[0.08] rounded-xl overflow-hidden">
             <div className="px-5 py-4 border-b border-white/[0.08]">
-              <h2 className="font-display text-2xl font-bold text-white">Deposit Requests</h2>
+              <h2 className="font-display text-2xl font-bold text-white">FamPay Deposit Requests</h2>
             </div>
             {visibleDeposits.length === 0 ? (
               <p className="py-10 text-center text-sm text-slate-400">
@@ -966,7 +1191,7 @@ export function AdminCommandPanel({
                         <span className="font-mono-num text-base font-semibold text-white">
                           ₹{formatCoins(dep.amount)}
                         </span>
-                        <span className="text-sm text-slate-300">{dep.playerName}</span>
+                        <span className="text-sm text-slate-200 font-medium">{dep.playerName}</span>
                         <span
                           className={`text-xs font-medium ${
                             dep.status === 'approved'
@@ -976,7 +1201,11 @@ export function AdminCommandPanel({
                               : 'text-amber-400'
                           }`}
                         >
-                          {dep.status.charAt(0).toUpperCase() + dep.status.slice(1)}
+                          {dep.status === 'approved'
+                            ? 'Accepted'
+                            : dep.status === 'rejected'
+                            ? 'Rejected'
+                            : 'Pending'}
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
@@ -994,14 +1223,16 @@ export function AdminCommandPanel({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setPreviewMediaId(dep.screenshotMediaId)}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-white/12 text-slate-200 hover:bg-white/[0.05]"
-                      >
-                        <ImageIcon className="w-3.5 h-3.5" />
-                        View Proof
-                      </button>
+                      {dep.screenshotMediaId && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMediaId(dep.screenshotMediaId)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-white/12 text-slate-200 hover:bg-white/[0.05]"
+                        >
+                          <ImageIcon className="w-3.5 h-3.5" />
+                          View Proof
+                        </button>
+                      )}
 
                       {dep.status === 'pending' && (
                         <>
@@ -1021,7 +1252,7 @@ export function AdminCommandPanel({
                             onClick={() => void handleDepositAction(dep, 'approve')}
                             className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white"
                           >
-                            Approve
+                            Accept
                           </button>
                           <button
                             type="button"
@@ -1039,11 +1270,50 @@ export function AdminCommandPanel({
               </div>
             )}
           </div>
+        </div>
+      )}
 
-          {/* Withdrawal Queue */}
+      {/* ─────────────── TAB 4: WITHDRAW REQUESTS ─────────────── */}
+      {tab === 'withdraws' && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="inline-flex items-center p-1 rounded-lg bg-[#12151B] border border-white/[0.08]">
+              <button
+                type="button"
+                onClick={() => setReqFilter('pending')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
+                  reqFilter === 'pending' ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Pending Only ({pendingWdCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setReqFilter('all')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
+                  reqFilter === 'all' ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                All History ({withdrawals.length})
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadRequests()}
+              disabled={loadingReq}
+              className="px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-white/12 text-slate-300 hover:bg-white/[0.05]"
+            >
+              Sync
+            </button>
+          </div>
+
           <div className="bg-[#12151B] border border-white/[0.08] rounded-xl overflow-hidden">
             <div className="px-5 py-4 border-b border-white/[0.08]">
-              <h2 className="font-display text-2xl font-bold text-white">Withdrawal Requests</h2>
+              <h2 className="font-display text-2xl font-bold text-white">Withdraw Requests</h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Pay players via FamPay using their UPI ID or Bank Account details below, then click
+                Mark as Paid.
+              </p>
             </div>
             {visibleWithdrawals.length === 0 ? (
               <p className="py-10 text-center text-sm text-slate-400">
@@ -1051,82 +1321,250 @@ export function AdminCommandPanel({
               </p>
             ) : (
               <div className="divide-y divide-white/[0.06]">
-                {visibleWithdrawals.map((wd) => (
+                {visibleWithdrawals.map((wd) => {
+                  const isBank = wd.payoutMethod === 'bank';
+                  return (
+                    <div
+                      key={wd.id}
+                      className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                    >
+                      <div className="space-y-2 min-w-0">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                          <span className="font-mono-num text-base font-bold text-white">
+                            ₹{formatCoins(wd.amount)}
+                          </span>
+                          <span className="text-sm text-slate-200 font-medium">{wd.playerName}</span>
+                          <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                            {isBank ? 'Bank Transfer' : 'UPI'}
+                          </span>
+                          <span
+                            className={`text-xs font-medium ${
+                              wd.status === 'approved'
+                                ? 'text-emerald-400'
+                                : wd.status === 'rejected'
+                                ? 'text-red-400'
+                                : 'text-amber-400'
+                            }`}
+                          >
+                            {wd.status === 'approved'
+                              ? 'Paid'
+                              : wd.status === 'rejected'
+                              ? 'Rejected (Refunded)'
+                              : 'Pending'}
+                          </span>
+                        </div>
+
+                        {isBank ? (
+                          <div className="grid sm:grid-cols-3 gap-x-6 gap-y-1.5 text-xs bg-[#0A0C0F] border border-white/[0.07] rounded-lg px-3.5 py-2.5">
+                            <div>
+                              <p className="text-slate-500 text-[10px] uppercase">Account Holder</p>
+                              <p className="text-slate-200 font-medium">{wd.bankHolderName || '—'}</p>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <div>
+                                <p className="text-slate-500 text-[10px] uppercase">Account Number</p>
+                                <p className="font-mono-num text-white">{wd.bankAccountNumber || '—'}</p>
+                              </div>
+                              {wd.bankAccountNumber && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopy(wd.bankAccountNumber || '', `${wd.id}_acc`)}
+                                  className="text-[#FB923C] hover:underline shrink-0"
+                                >
+                                  {copiedKey === `${wd.id}_acc` ? 'Copied' : 'Copy'}
+                                </button>
+                              )}
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <div>
+                                <p className="text-slate-500 text-[10px] uppercase">IFSC Code</p>
+                                <p className="font-mono-num text-white">{wd.bankIfsc || '—'}</p>
+                              </div>
+                              {wd.bankIfsc && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopy(wd.bankIfsc || '', `${wd.id}_ifsc`)}
+                                  className="text-[#FB923C] hover:underline shrink-0"
+                                >
+                                  {copiedKey === `${wd.id}_ifsc` ? 'Copied' : 'Copy'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
+                            <span className="font-mono-num text-white">{wd.upiId}</span>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopy(wd.upiId, wd.id)}
+                              className="inline-flex items-center gap-1 text-[#FB923C] hover:underline"
+                            >
+                              {copiedKey === wd.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                              {copiedKey === wd.id ? 'Copied' : 'Copy UPI'}
+                            </button>
+                          </div>
+                        )}
+
+                        <p className="text-[11px] text-slate-500">
+                          {wd.playerEmail} · {formatDateTimeShort(wd.createdAt)}
+                        </p>
+                      </div>
+
+                      {wd.status === 'pending' && (
+                        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                          <input
+                            type="text"
+                            maxLength={FIELD_LIMITS.ADMIN_NOTE_MAX}
+                            value={adminNotes[wd.id] || ''}
+                            onChange={(e) =>
+                              setAdminNotes((prev) => ({ ...prev, [wd.id]: e.target.value }))
+                            }
+                            placeholder="Payout UTR / note"
+                            className="w-36 px-2.5 py-2 text-xs rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600"
+                          />
+                          <button
+                            type="button"
+                            disabled={busyId === wd.id}
+                            onClick={() => void handleWithdrawalAction(wd, 'approve')}
+                            className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white"
+                          >
+                            Mark as Paid
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === wd.id}
+                            onClick={() => void handleWithdrawalAction(wd, 'reject')}
+                            className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-red-500/40 text-red-300 hover:bg-red-500/15 disabled:opacity-50"
+                          >
+                            Reject & Refund
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ─────────────── TAB 5: SEND COINS TO WINNER ─────────────── */}
+      {tab === 'send-coins' && (
+        <div className="bg-[#12151B] border border-white/[0.08] rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-2xl font-bold text-white flex items-center gap-2">
+                <Coins className="w-5 h-5 text-[#FB923C]" />
+                Send Coins to Winner
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Search any player by Name, Phone Number, Free Fire UID, IGN, Email, or Wallet UID.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadUsers()}
+              disabled={loadingUsers}
+              className="px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-white/12 text-slate-300 hover:bg-white/[0.05] self-start sm:self-auto"
+            >
+              {loadingUsers ? 'Loading...' : 'Refresh Players'}
+            </button>
+          </div>
+
+          <div className="p-5 border-b border-white/[0.06]">
+            <div className="relative max-w-md">
+              <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="Search by Name, Phone Number, UID, or IGN..."
+                className="w-full pl-10 pr-4 py-2.5 text-sm rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
+              />
+            </div>
+          </div>
+
+          {loadingUsers ? (
+            <p className="py-10 text-center text-sm text-slate-400">Loading registered players...</p>
+          ) : filteredUsers.length === 0 ? (
+            <p className="py-10 text-center text-sm text-slate-400">
+              No players matched &ldquo;{userSearch}&rdquo;.
+            </p>
+          ) : (
+            <div className="divide-y divide-white/[0.06]">
+              {filteredUsers.map((u) => {
+                const draft = coinInputs[u.uid] || { amount: '', note: '' };
+                return (
                   <div
-                    key={wd.id}
+                    key={u.uid}
                     className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                   >
                     <div className="space-y-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <span className="font-mono-num text-base font-semibold text-white">
-                          ₹{formatCoins(wd.amount)}
-                        </span>
-                        <span className="text-sm text-slate-300">{wd.playerName}</span>
-                        <span
-                          className={`text-xs font-medium ${
-                            wd.status === 'approved'
-                              ? 'text-emerald-400'
-                              : wd.status === 'rejected'
-                              ? 'text-red-400'
-                              : 'text-amber-400'
-                          }`}
-                        >
-                          {wd.status === 'approved'
-                            ? 'Paid'
-                            : wd.status === 'rejected'
-                            ? 'Rejected (Refunded)'
-                            : 'Pending'}
+                        <span className="text-sm font-semibold text-white">{u.displayName}</span>
+                        <span className="font-mono-num text-xs font-semibold text-[#FB923C]">
+                          Balance: {formatCoins(u.walletBalance)} Coins
                         </span>
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
-                        <span className="font-mono-num text-slate-200">{wd.upiId}</span>
-                        <button
-                          type="button"
-                          onClick={() => void handleCopy(wd.upiId, wd.id)}
-                          className="inline-flex items-center gap-1 text-[#FB923C] hover:underline"
-                        >
-                          {copiedKey === wd.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                          {copiedKey === wd.id ? 'Copied' : 'Copy UPI'}
-                        </button>
-                        <span>{formatDateTimeShort(wd.createdAt)}</span>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
+                        {u.phoneNumber && (
+                          <span className="font-mono-num text-slate-300">Phone: {u.phoneNumber}</span>
+                        )}
+                        {u.ffUid && (
+                          <span className="font-mono-num">FF UID: {u.ffUid}</span>
+                        )}
+                        {u.ffIgn && <span>IGN: {u.ffIgn}</span>}
+                        <span className="truncate">{u.email}</span>
                       </div>
+                      <p className="text-[11px] font-mono-num text-slate-500 truncate">
+                        Wallet UID: {u.uid}
+                      </p>
                     </div>
 
-                    {wd.status === 'pending' && (
-                      <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                        <input
-                          type="text"
-                          maxLength={FIELD_LIMITS.ADMIN_NOTE_MAX}
-                          value={adminNotes[wd.id] || ''}
-                          onChange={(e) =>
-                            setAdminNotes((prev) => ({ ...prev, [wd.id]: e.target.value }))
-                          }
-                          placeholder="UTR / reason"
-                          className="w-36 px-2.5 py-2 text-xs rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600"
-                        />
-                        <button
-                          type="button"
-                          disabled={busyId === wd.id}
-                          onClick={() => void handleWithdrawalAction(wd, 'approve')}
-                          className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white"
-                        >
-                          Approve & Mark Paid
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyId === wd.id}
-                          onClick={() => void handleWithdrawalAction(wd, 'reject')}
-                          className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-red-500/40 text-red-300 hover:bg-red-500/15 disabled:opacity-50"
-                        >
-                          Reject & Refund
-                        </button>
-                      </div>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <input
+                        type="number"
+                        min={1}
+                        max={100000}
+                        value={draft.amount}
+                        onChange={(e) =>
+                          setCoinInputs((prev) => ({
+                            ...prev,
+                            [u.uid]: { ...draft, amount: e.target.value },
+                          }))
+                        }
+                        placeholder="Coins"
+                        className="w-24 px-3 py-2 text-xs font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
+                      />
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={draft.note}
+                        onChange={(e) =>
+                          setCoinInputs((prev) => ({
+                            ...prev,
+                            [u.uid]: { ...draft, note: e.target.value },
+                          }))
+                        }
+                        placeholder="Match / note (optional)"
+                        className="w-44 px-3 py-2 text-xs rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
+                      />
+                      <button
+                        type="button"
+                        disabled={sendingUid === u.uid}
+                        onClick={() => void handleSendCoins(u)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-50 text-white"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        {sendingUid === u.uid ? 'Sending...' : 'Send'}
+                      </button>
+                    </div>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -1211,7 +1649,7 @@ export function AdminCommandPanel({
               maxLength={FIELD_LIMITS.UPI_ID_MAX}
               value={paySettings.upiId}
               onChange={(e) => setPaySettings((prev) => ({ ...prev, upiId: e.target.value }))}
-              placeholder="Enter your UPI ID (e.g. merchant@upi)"
+              placeholder={`Leave blank to use ${DEFAULT_FAMPAY_UPI}`}
               className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
             />
           </div>
@@ -1399,76 +1837,78 @@ export function AdminCommandPanel({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.06]">
-                    {resultRegs.map((reg) => {
-                      const vals = resultInputs[reg.userId] || {
-                        kills: '0',
-                        rank: '',
-                        rankPrize: '0',
-                      };
-                      const total =
-                        (Number(vals.kills) || 0) * resultTarget.perKillPrize +
-                        (Number(vals.rankPrize) || 0);
-                      return (
-                        <tr key={reg.userId}>
-                          <td className="py-3 pr-3">
-                            <p className="text-white font-medium text-xs">
-                              #{reg.slotNumber} · {reg.ffIgn}
-                            </p>
-                            <p className="text-[11px] font-mono-num text-slate-500">
-                              UID: {reg.ffUid}
-                            </p>
-                          </td>
-                          <td className="py-3 px-2">
-                            <input
-                              type="number"
-                              min={0}
-                              max={100}
-                              value={vals.rank}
-                              onChange={(e) =>
-                                setResultInputs((prev) => ({
-                                  ...prev,
-                                  [reg.userId]: { ...vals, rank: e.target.value },
-                                }))
-                              }
-                              placeholder="1"
-                              className="w-16 px-2 py-1.5 text-xs font-mono-num rounded bg-[#0A0C0F] border border-white/12 text-white"
-                            />
-                          </td>
-                          <td className="py-3 px-2">
-                            <input
-                              type="number"
-                              min={0}
-                              max={100}
-                              value={vals.kills}
-                              onChange={(e) =>
-                                setResultInputs((prev) => ({
-                                  ...prev,
-                                  [reg.userId]: { ...vals, kills: e.target.value },
-                                }))
-                              }
-                              className="w-16 px-2 py-1.5 text-xs font-mono-num rounded bg-[#0A0C0F] border border-white/12 text-white"
-                            />
-                          </td>
-                          <td className="py-3 px-2">
-                            <input
-                              type="number"
-                              min={0}
-                              value={vals.rankPrize}
-                              onChange={(e) =>
-                                setResultInputs((prev) => ({
-                                  ...prev,
-                                  [reg.userId]: { ...vals, rankPrize: e.target.value },
-                                }))
-                              }
-                              className="w-24 px-2 py-1.5 text-xs font-mono-num rounded bg-[#0A0C0F] border border-white/12 text-white"
-                            />
-                          </td>
-                          <td className="py-3 pl-2 text-right font-mono-num text-xs font-semibold text-emerald-400">
-                            ₹{formatCoins(total)}
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {resultRegs
+                      .filter((reg) => reg.payoutStatus !== 'refunded')
+                      .map((reg) => {
+                        const vals = resultInputs[reg.userId] || {
+                          kills: '0',
+                          rank: '',
+                          rankPrize: '0',
+                        };
+                        const total =
+                          (Number(vals.kills) || 0) * resultTarget.perKillPrize +
+                          (Number(vals.rankPrize) || 0);
+                        return (
+                          <tr key={reg.userId}>
+                            <td className="py-3 pr-3">
+                              <p className="text-white font-medium text-xs">
+                                #{reg.slotNumber} · {reg.ffIgn}
+                              </p>
+                              <p className="text-[11px] font-mono-num text-slate-500">
+                                UID: {reg.ffUid}
+                              </p>
+                            </td>
+                            <td className="py-3 px-2">
+                              <input
+                                type="number"
+                                min={0}
+                                max={100}
+                                value={vals.rank}
+                                onChange={(e) =>
+                                  setResultInputs((prev) => ({
+                                    ...prev,
+                                    [reg.userId]: { ...vals, rank: e.target.value },
+                                  }))
+                                }
+                                placeholder="1"
+                                className="w-16 px-2 py-1.5 text-xs font-mono-num rounded bg-[#0A0C0F] border border-white/12 text-white"
+                              />
+                            </td>
+                            <td className="py-3 px-2">
+                              <input
+                                type="number"
+                                min={0}
+                                max={100}
+                                value={vals.kills}
+                                onChange={(e) =>
+                                  setResultInputs((prev) => ({
+                                    ...prev,
+                                    [reg.userId]: { ...vals, kills: e.target.value },
+                                  }))
+                                }
+                                className="w-16 px-2 py-1.5 text-xs font-mono-num rounded bg-[#0A0C0F] border border-white/12 text-white"
+                              />
+                            </td>
+                            <td className="py-3 px-2">
+                              <input
+                                type="number"
+                                min={0}
+                                value={vals.rankPrize}
+                                onChange={(e) =>
+                                  setResultInputs((prev) => ({
+                                    ...prev,
+                                    [reg.userId]: { ...vals, rankPrize: e.target.value },
+                                  }))
+                                }
+                                className="w-24 px-2 py-1.5 text-xs font-mono-num rounded bg-[#0A0C0F] border border-white/12 text-white"
+                              />
+                            </td>
+                            <td className="py-3 pl-2 text-right font-mono-num text-xs font-semibold text-emerald-400">
+                              ₹{formatCoins(total)}
+                            </td>
+                          </tr>
+                        );
+                      })}
                   </tbody>
                 </table>
               )}
@@ -1491,6 +1931,109 @@ export function AdminCommandPanel({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* ─────────────── MODAL: JOINED PLAYERS & ONE-CLICK REFUND ─────────────── */}
+      {playersTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPlayersTarget(null);
+          }}
+        >
+          <div className="w-full max-w-2xl max-h-[88vh] flex flex-col bg-[#12151B] border border-white/12 rounded-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-white/[0.08] flex items-start justify-between gap-4">
+              <div>
+                <h3 className="font-display text-2xl font-bold text-white">
+                  Joined Players & Refund
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {playersTarget.title} · Entry Fee: ₹{formatCoins(playersTarget.entryFee)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPlayersTarget(null)}
+                className="text-slate-400 hover:text-white"
+                aria-label="Close"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto flex-1">
+              {loadingPlayers ? (
+                <p className="text-sm text-slate-400 text-center py-8">Loading joined players...</p>
+              ) : playersRegs.length === 0 ? (
+                <p className="text-sm text-slate-400 text-center py-8">
+                  No players have joined this match yet.
+                </p>
+              ) : (
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-white/[0.08] text-xs text-slate-400 text-left">
+                      <th className="pb-2.5 pr-3 font-medium">Slot</th>
+                      <th className="pb-2.5 px-2 font-medium">Player IGN / UID</th>
+                      <th className="pb-2.5 px-2 font-medium text-right">Entry Paid</th>
+                      <th className="pb-2.5 pl-3 font-medium text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.06]">
+                    {playersRegs.map((reg) => {
+                      const isRefunded = reg.payoutStatus === 'refunded';
+                      return (
+                        <tr key={reg.userId}>
+                          <td className="py-3 pr-3 font-mono-num text-xs text-[#FB923C] font-semibold">
+                            #{reg.slotNumber}
+                          </td>
+                          <td className="py-3 px-2">
+                            <p className="text-white font-medium text-xs">{reg.ffIgn}</p>
+                            <p className="text-[11px] font-mono-num text-slate-400">
+                              UID: {reg.ffUid} · {reg.playerName}
+                            </p>
+                          </td>
+                          <td className="py-3 px-2 text-right font-mono-num text-xs text-slate-200">
+                            ₹{formatCoins(reg.entryPaid)}
+                          </td>
+                          <td className="py-3 pl-3 text-right">
+                            {isRefunded ? (
+                              <span className="text-xs font-medium text-amber-400">Refunded</span>
+                            ) : reg.payoutStatus === 'paid' ? (
+                              <span className="text-xs font-medium text-emerald-400">Paid</span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={refundingUid === reg.userId}
+                                onClick={() => void handleRefundPlayer(reg)}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/15 disabled:opacity-50"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                {refundingUid === reg.userId ? 'Refunding...' : 'Refund'}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            <div className="px-6 py-3.5 border-t border-white/[0.08] flex items-center justify-between text-xs text-slate-400">
+              <span>
+                Refunding returns the exact entry fee coins and frees 1 slot automatically.
+              </span>
+              <button
+                type="button"
+                onClick={() => setPlayersTarget(null)}
+                className="px-4 py-1.5 text-xs font-semibold rounded-lg border border-white/12 text-slate-200 hover:bg-white/[0.05]"
+              >
+                Done
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

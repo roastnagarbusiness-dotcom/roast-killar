@@ -40,6 +40,7 @@ export function WalletView({
   const [loading, setLoading] = useState(false);
 
   const [displayName, setDisplayName] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
   const [ffUid, setFfUid] = useState('');
   const [ffIgn, setFfIgn] = useState('');
   const [savedUpiId, setSavedUpiId] = useState('');
@@ -50,6 +51,7 @@ export function WalletView({
   useEffect(() => {
     if (!profile) return;
     setDisplayName(profile.displayName || '');
+    setPhoneNumber(profile.phoneNumber || '');
     setFfUid(profile.ffUid || '');
     setFfIgn(profile.ffIgn || '');
     setSavedUpiId(profile.savedUpiId || '');
@@ -85,6 +87,7 @@ export function WalletView({
     try {
       await updatePlayerProfile(profile.uid, {
         displayName: displayName || profile.displayName,
+        phoneNumber,
         ffUid,
         ffIgn,
         savedUpiId,
@@ -117,8 +120,12 @@ export function WalletView({
     );
   }
 
-  const statusLabel = (s: 'pending' | 'approved' | 'rejected') => {
-    if (s === 'approved') return <span className="text-emerald-400 font-medium">Approved</span>;
+  const statusLabel = (s: 'pending' | 'approved' | 'rejected', isWithdrawal = false) => {
+    if (s === 'approved') {
+      return (
+        <span className="text-emerald-400 font-medium">{isWithdrawal ? 'Paid' : 'Approved'}</span>
+      );
+    }
     if (s === 'rejected') return <span className="text-red-400 font-medium">Rejected</span>;
     return <span className="text-amber-400 font-medium">Pending</span>;
   };
@@ -161,7 +168,7 @@ export function WalletView({
             className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold rounded-lg border border-white/15 text-white hover:bg-white/[0.05] transition-colors whitespace-nowrap"
           >
             <ArrowUpRight className="w-4 h-4 text-[#FB923C]" />
-            Withdraw Winnings
+            Withdraw
           </button>
         </div>
       </div>
@@ -282,7 +289,7 @@ export function WalletView({
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-white/[0.08] text-xs text-slate-400 text-left">
-                    <th className="pb-2.5 pr-3 font-medium">UPI ID</th>
+                    <th className="pb-2.5 pr-3 font-medium">Payout Details</th>
                     <th className="pb-2.5 px-3 font-medium">Date</th>
                     <th className="pb-2.5 px-3 font-medium">Status</th>
                     <th className="pb-2.5 pl-3 font-medium text-right">Amount</th>
@@ -292,7 +299,18 @@ export function WalletView({
                   {withdrawals.map((w) => (
                     <tr key={w.id} className="hover:bg-white/[0.02]">
                       <td className="py-3 pr-3 font-mono-num text-xs text-slate-200">
-                        {w.upiId}
+                        {w.payoutMethod === 'bank' ? (
+                          <div>
+                            <p className="font-sans text-slate-200 font-medium">
+                              {w.bankHolderName || 'Bank Account'}
+                            </p>
+                            <p className="text-[11px] text-slate-400">
+                              A/C: {w.bankAccountNumber} · IFSC: {w.bankIfsc}
+                            </p>
+                          </div>
+                        ) : (
+                          w.upiId
+                        )}
                         {w.adminNote && (
                           <p className="text-[11px] font-sans text-slate-400 mt-0.5">{w.adminNote}</p>
                         )}
@@ -300,7 +318,9 @@ export function WalletView({
                       <td className="py-3 px-3 text-xs text-slate-400 tabular-nums whitespace-nowrap">
                         {formatDateTimeShort(w.createdAt)}
                       </td>
-                      <td className="py-3 px-3 text-xs whitespace-nowrap">{statusLabel(w.status)}</td>
+                      <td className="py-3 px-3 text-xs whitespace-nowrap">
+                        {statusLabel(w.status, true)}
+                      </td>
                       <td className="py-3 pl-3 text-right font-mono-num font-semibold text-white whitespace-nowrap">
                         ₹{formatCoins(w.amount)}
                       </td>
@@ -335,6 +355,24 @@ export function WalletView({
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               className="w-full px-3 py-2 text-sm rounded-lg bg-[#0A0C0F] border border-white/12 text-white focus:border-[#F97316]"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="prof-phone" className="block text-xs font-medium text-slate-300 mb-1">
+              Phone Number
+            </label>
+            <input
+              id="prof-phone"
+              type="tel"
+              inputMode="tel"
+              maxLength={FIELD_LIMITS.PHONE_MAX}
+              value={phoneNumber}
+              onChange={(e) =>
+                setPhoneNumber(e.target.value.replace(/[^0-9+\-\s]/g, '').slice(0, FIELD_LIMITS.PHONE_MAX))
+              }
+              placeholder="e.g. 9876543210"
+              className="w-full px-3 py-2 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
             />
           </div>
 

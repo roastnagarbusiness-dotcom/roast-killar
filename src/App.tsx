@@ -11,6 +11,7 @@ import {
   fetchPlayerRegistration,
   fetchTournaments,
   fetchWalletTransactions,
+  subscribePendingDepositCount,
 } from './lib/db';
 import { extractFriendlyError } from './lib/firebase';
 import { copyToClipboard, formatCoins } from './lib/formatters';
@@ -64,6 +65,15 @@ function ArenaShell() {
 
   const [toast, setToast] = useState<string | null>(null);
   const [walletRefreshSignal, setWalletRefreshSignal] = useState(0);
+  const [pendingDepositCount, setPendingDepositCount] = useState(0);
+
+  useEffect(() => {
+    if (!authReady || !isAdmin) {
+      setPendingDepositCount(0);
+      return;
+    }
+    return subscribePendingDepositCount(setPendingDepositCount);
+  }, [authReady, isAdmin]);
 
   const notify = useCallback((text: string) => {
     setToast(text);
@@ -209,6 +219,7 @@ function ArenaShell() {
         activeView={activeView}
         onNavigate={setActiveView}
         onOpenSupport={() => setSupportOpen(true)}
+        pendingDepositCount={pendingDepositCount}
       />
 
       {/* Global feedback banners */}
@@ -431,7 +442,10 @@ function ArenaShell() {
                     <TournamentCard
                       key={t.id}
                       tournament={t}
-                      isJoined={Boolean(registrationsByTid[t.id])}
+                      isJoined={Boolean(
+                        registrationsByTid[t.id] &&
+                          registrationsByTid[t.id].payoutStatus !== 'refunded'
+                      )}
                       onViewRules={setRulesTarget}
                       onJoinMatch={handleJoinClick}
                       onOpenRoom={setRoomTarget}
@@ -498,10 +512,10 @@ function ArenaShell() {
                 <div className="grid md:grid-cols-3 gap-8">
                   <div className="space-y-2 border-t border-white/[0.1] pt-5">
                     <p className="font-mono-num text-xs text-[#FB923C]">01</p>
-                    <h3 className="font-display text-2xl font-bold text-white">Add Coins via UPI</h3>
+                    <h3 className="font-display text-2xl font-bold text-white">Add Coins via FamPay</h3>
                     <p className="text-sm text-slate-400 leading-relaxed">
-                      Scan the admin QR code or copy the UPI ID inside your Wallet, enter your
-                      12-digit UTR and screenshot, and receive coins after verification.
+                      Scan the FamPay QR or copy the UPI ID inside your Wallet (₹20–₹100), submit
+                      your 12-digit UTR number, and receive coins as soon as Admin accepts.
                     </p>
                   </div>
                   <div className="space-y-2 border-t border-white/[0.1] pt-5">
@@ -517,7 +531,7 @@ function ArenaShell() {
                     <h3 className="font-display text-2xl font-bold text-white">Win & Withdraw</h3>
                     <p className="text-sm text-slate-400 leading-relaxed">
                       Kill rewards and rank prizes are credited directly to your Coin Wallet after
-                      match completion. Withdraw anytime to your personal UPI ID.
+                      match completion. Withdraw anytime to your UPI ID or Bank Account.
                     </p>
                   </div>
                 </div>
@@ -624,7 +638,10 @@ function ArenaShell() {
       {rulesTarget && (
         <RulesModal
           tournament={rulesTarget}
-          isJoined={Boolean(registrationsByTid[rulesTarget.id])}
+          isJoined={Boolean(
+            registrationsByTid[rulesTarget.id] &&
+              registrationsByTid[rulesTarget.id].payoutStatus !== 'refunded'
+          )}
           onClose={() => setRulesTarget(null)}
           onJoin={() => handleJoinClick(rulesTarget)}
         />

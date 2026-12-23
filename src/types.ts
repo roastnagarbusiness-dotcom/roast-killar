@@ -3,10 +3,12 @@ import { Timestamp } from 'firebase/firestore';
 export type TournamentMode = 'Solo' | 'Duo' | 'Squad' | 'Clash Squad 4v4' | 'Lone Wolf';
 export type TournamentStatus = 'upcoming' | 'live' | 'completed' | 'cancelled';
 export type RequestStatus = 'pending' | 'approved' | 'rejected';
-export type PayoutStatus = 'pending' | 'paid' | 'no_prize';
+export type PayoutStatus = 'pending' | 'paid' | 'no_prize' | 'refunded';
+export type PayoutMethod = 'upi' | 'bank';
 export type TransactionType =
   | 'deposit'
   | 'entry_fee'
+  | 'entry_refund'
   | 'prize_win'
   | 'withdrawal_hold'
   | 'withdrawal_refund';
@@ -17,6 +19,7 @@ export interface UserProfile {
   uid: string;
   displayName: string;
   email: string;
+  phoneNumber?: string;
   ffUid?: string;
   ffIgn?: string;
   savedUpiId?: string;
@@ -121,7 +124,11 @@ export interface WithdrawalRequest {
   playerName: string;
   playerEmail: string;
   amount: number;
+  payoutMethod?: PayoutMethod;
   upiId: string;
+  bankHolderName?: string;
+  bankAccountNumber?: string;
+  bankIfsc?: string;
   status: RequestStatus;
   adminNote: string;
   holdTxId: string;
@@ -143,12 +150,16 @@ export interface WalletTransaction {
 
 export const FIELD_LIMITS = {
   DISPLAY_NAME_MAX: 80,
+  PHONE_MAX: 20,
   FF_UID_MIN: 5,
   FF_UID_MAX: 20,
   FF_IGN_MIN: 2,
   FF_IGN_MAX: 40,
   UPI_ID_MIN: 5,
   UPI_ID_MAX: 100,
+  BANK_HOLDER_MAX: 80,
+  BANK_ACCOUNT_MAX: 32,
+  BANK_IFSC_MAX: 16,
   PAYEE_NAME_MAX: 80,
   INSTRUCTIONS_MAX: 500,
   TOURNAMENT_TITLE_MIN: 3,
@@ -158,14 +169,17 @@ export const FIELD_LIMITS = {
   ROOM_ID_MAX: 64,
   ROOM_PASS_MAX: 64,
   ADMIN_NOTE_MAX: 240,
-  DEPOSIT_MIN: 10,
-  DEPOSIT_MAX: 50000,
+  DEPOSIT_MIN: 20,
+  DEPOSIT_MAX: 100,
   WITHDRAW_MIN: 10,
   WITHDRAW_MAX: 50000,
   MEDIA_DATA_URL_MAX: 320000,
   MAX_SLOTS: 100,
   MIN_SLOTS: 2,
 } as const;
+
+export const DEFAULT_FAMPAY_UPI = 'veeresh31@fam';
+export const FAMPAY_QUICK_AMOUNTS = [20, 40, 80, 100] as const;
 
 export const REGEX_PATTERNS = {
   FF_UID: /^[0-9]+$/,

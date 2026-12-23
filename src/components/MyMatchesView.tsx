@@ -165,7 +165,14 @@ export function MyMatchesView({
                     IGN: {reg.ffIgn} · UID: {reg.ffUid}
                   </p>
 
-                  {t.status === 'completed' ? (
+                  {reg.payoutStatus === 'refunded' ? (
+                    <div className="mt-3 pt-3 border-t border-white/[0.07] flex items-center justify-between text-xs tabular-nums">
+                      <span className="text-amber-400 font-medium">Entry Refunded</span>
+                      <span className="font-mono-num font-semibold text-emerald-400">
+                        +₹{formatCoins(reg.entryPaid)} returned
+                      </span>
+                    </div>
+                  ) : t.status === 'completed' ? (
                     <div className="mt-3 pt-3 border-t border-white/[0.07] flex items-center justify-between text-xs tabular-nums">
                       <span className="text-slate-400">
                         Rank #{reg.rank || '—'} · {reg.kills} Kills
@@ -200,7 +207,7 @@ export function MyMatchesView({
                     >
                       Rules
                     </button>
-                    {t.status === 'completed' ? (
+                    {reg.payoutStatus === 'refunded' ? null : t.status === 'completed' ? (
                       <button
                         type="button"
                         onClick={() => onViewResults(t)}
