@@ -37,6 +37,7 @@ export interface UserProfile {
   walletBalance: number;
   totalWinnings: number;
   matchesPlayed: number;
+  matchesWon?: number;
   role: 'player';
   lastTxId?: string;
   createdAt: Timestamp;
@@ -139,12 +140,14 @@ export interface WithdrawalRequest {
   userId: string;
   playerName: string;
   playerEmail: string;
+  playerFfUid?: string;
   amount: number;
   payoutMethod?: PayoutMethod;
   upiId: string;
   bankHolderName?: string;
   bankAccountNumber?: string;
   bankIfsc?: string;
+  bankMobileNumber?: string;
   status: RequestStatus;
   adminNote: string;
   holdTxId: string;
@@ -193,7 +196,7 @@ export const FIELD_LIMITS = {
   ADMIN_NOTE_MAX: 240,
   DEPOSIT_MIN: 10,
   DEPOSIT_MAX: 50000,
-  WITHDRAW_MIN: 10,
+  WITHDRAW_MIN: 50,
   WITHDRAW_MAX: 50000,
   MEDIA_DATA_URL_MAX: 320000,
   MAX_SLOTS: 100,

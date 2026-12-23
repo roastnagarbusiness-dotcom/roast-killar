@@ -49,6 +49,7 @@ import {
   fetchPaymentSettings,
   fetchRoomCredentials,
   fetchTournamentRegistrations,
+  isWithdrawalEligible,
   refundPlayerEntryAtomic,
   rejectDepositAtomic,
   rejectWithdrawalAtomic,
@@ -56,6 +57,7 @@ import {
   saveRoomCredentials,
   seedStarterTournaments,
   sendCoinsToUserAtomic,
+  setPlayerMatchWinner,
   subscribeAllDeposits,
   subscribeAllUsers,
   subscribeAllWithdrawals,
@@ -241,6 +243,7 @@ export function AdminCommandPanel({
   const [userSearch, setUserSearch] = useState('');
   const [coinInputs, setCoinInputs] = useState<Record<string, { amount: string; note: string }>>({});
   const [sendingUid, setSendingUid] = useState<string | null>(null);
+  const [winnerBusyUid, setWinnerBusyUid] = useState<string | null>(null);
   const syncedRegCountRef = useRef(0);
 
   /* ── All History & Logs Filter State ── */
@@ -642,16 +645,40 @@ export function AdminCommandPanel({
                 ...p,
                 walletBalance: res.newBalance,
                 totalWinnings: (p.totalWinnings || 0) + amt,
+                matchesWon: res.matchesWon,
               }
             : p
         )
       );
       setCoinInputs((prev) => ({ ...prev, [u.uid]: { amount: '', note: '' } }));
-      showToast('ok', `Sent ${formatCoins(amt)} Coins to ${u.displayName}.`);
+      showToast(
+        'ok',
+        `Sent ${formatCoins(amt)} Coins to ${u.displayName}. Withdrawals unlocked!`
+      );
     } catch (err) {
       showToast('err', extractFriendlyError(err, 'Could not send coins.'));
     } finally {
       setSendingUid(null);
+    }
+  }
+
+  async function handleToggleMatchWinner(u: UserProfile, markWinner: boolean) {
+    setWinnerBusyUid(u.uid);
+    try {
+      const nextWins = await setPlayerMatchWinner(u.uid, markWinner);
+      setAllUsers((prev) =>
+        prev.map((p) => (p.uid === u.uid ? { ...p, matchesWon: nextWins } : p))
+      );
+      showToast(
+        'ok',
+        markWinner
+          ? `${u.displayName} marked as Match Winner (withdrawals unlocked).`
+          : `Removed manual winner flag from ${u.displayName}.`
+      );
+    } catch (err) {
+      showToast('err', extractFriendlyError(err, 'Could not update winner status.'));
+    } finally {
+      setWinnerBusyUid(null);
     }
   }
 
@@ -1375,54 +1402,91 @@ export function AdminCommandPanel({
                       <th className="py-3 px-3 font-medium">Email</th>
                       <th className="py-3 px-3 font-medium">Free Fire UID</th>
                       <th className="py-3 px-3 font-medium text-right">Matches</th>
+                      <th className="py-3 px-3 font-medium">Winner / Withdraw</th>
                       <th className="py-3 px-5 font-medium text-right">Current Coin Balance</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.06]">
-                    {list.map((u) => (
-                      <tr key={u.uid} className="hover:bg-white/[0.02]">
-                        <td className="py-3.5 px-5 min-w-[160px]">
-                          <p className="text-xs font-semibold text-white">{u.displayName || 'Player'}</p>
-                          {u.ffIgn && (
-                            <p className="text-[11px] text-slate-500">IGN: {u.ffIgn}</p>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-3 text-xs text-slate-300 min-w-[190px]">
-                          {u.email || '—'}
-                        </td>
-                        <td className="py-3.5 px-3 whitespace-nowrap">
-                          {u.ffUid ? (
-                            <div className="inline-flex items-center gap-2">
-                              <span className="font-mono-num text-xs text-slate-200">{u.ffUid}</span>
-                              <button
-                                type="button"
-                                onClick={() => void handleCopy(u.ffUid || '', `au_uid_${u.uid}`)}
-                                className="inline-flex items-center gap-0.5 text-[11px] text-[#FB923C] hover:underline"
-                                title="Copy Free Fire UID"
-                              >
-                                {copiedKey === `au_uid_${u.uid}` ? (
-                                  <Check className="w-3 h-3" />
-                                ) : (
-                                  <Copy className="w-3 h-3" />
-                                )}
-                                {copiedKey === `au_uid_${u.uid}` ? 'Copied' : 'Copy'}
-                              </button>
+                    {list.map((u) => {
+                      const eligible = isWithdrawalEligible(u);
+                      const hasPrizeWinnings = (Number(u.totalWinnings) || 0) > 0;
+                      const manualWinner = (Number(u.matchesWon) || 0) >= 1;
+                      return (
+                        <tr key={u.uid} className="hover:bg-white/[0.02]">
+                          <td className="py-3.5 px-5 min-w-[160px]">
+                            <p className="text-xs font-semibold text-white">{u.displayName || 'Player'}</p>
+                            {u.ffIgn && (
+                              <p className="text-[11px] text-slate-500">IGN: {u.ffIgn}</p>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-3 text-xs text-slate-300 min-w-[190px]">
+                            {u.email || '—'}
+                          </td>
+                          <td className="py-3.5 px-3 whitespace-nowrap">
+                            {u.ffUid ? (
+                              <div className="inline-flex items-center gap-2">
+                                <span className="font-mono-num text-xs text-slate-200">{u.ffUid}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopy(u.ffUid || '', `au_uid_${u.uid}`)}
+                                  className="inline-flex items-center gap-0.5 text-[11px] text-[#FB923C] hover:underline"
+                                  title="Copy Free Fire UID"
+                                >
+                                  {copiedKey === `au_uid_${u.uid}` ? (
+                                    <Check className="w-3 h-3" />
+                                  ) : (
+                                    <Copy className="w-3 h-3" />
+                                  )}
+                                  {copiedKey === `au_uid_${u.uid}` ? 'Copied' : 'Copy'}
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-xs text-slate-600">—</span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono-num text-xs text-slate-300 whitespace-nowrap">
+                            {u.matchesPlayed || 0}
+                          </td>
+                          <td className="py-3.5 px-3 whitespace-nowrap">
+                            <div className="flex items-center gap-2">
+                              {eligible ? (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
+                                  <Trophy className="w-3 h-3" />
+                                  Unlocked
+                                </span>
+                              ) : (
+                                <span className="text-[11px] font-medium text-slate-500">Locked</span>
+                              )}
+                              {!manualWinner ? (
+                                <button
+                                  type="button"
+                                  disabled={winnerBusyUid === u.uid}
+                                  onClick={() => void handleToggleMatchWinner(u, true)}
+                                  className="px-2.5 py-1 text-[11px] font-semibold rounded-md bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+                                >
+                                  {winnerBusyUid === u.uid ? 'Saving...' : 'Mark Winner'}
+                                </button>
+                              ) : !hasPrizeWinnings ? (
+                                <button
+                                  type="button"
+                                  disabled={winnerBusyUid === u.uid}
+                                  onClick={() => void handleToggleMatchWinner(u, false)}
+                                  className="px-2 py-1 text-[10px] font-semibold rounded-md border border-white/12 text-slate-400 hover:text-white disabled:opacity-50"
+                                >
+                                  Unmark
+                                </button>
+                              ) : null}
                             </div>
-                          ) : (
-                            <span className="text-xs text-slate-600">—</span>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-3 text-right font-mono-num text-xs text-slate-300 whitespace-nowrap">
-                          {u.matchesPlayed || 0}
-                        </td>
-                        <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#1C1608] border border-amber-400/40 font-mono-num text-xs font-bold text-amber-300">
-                            <Coins className="w-3.5 h-3.5 text-amber-400" />
-                            {formatCoins(u.walletBalance)} Coins
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#1C1608] border border-amber-400/40 font-mono-num text-xs font-bold text-amber-300">
+                              <Coins className="w-3.5 h-3.5 text-amber-400" />
+                              {formatCoins(u.walletBalance)} Coins
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1507,7 +1571,9 @@ export function AdminCommandPanel({
             const prof = usersByUid.get(w.userId);
             const isBank = w.payoutMethod === 'bank';
             const upiOrAccount = isBank
-              ? `Bank ${w.bankAccountNumber || ''} (${w.bankIfsc || ''})`.trim()
+              ? `Bank ${w.bankAccountNumber || ''} (${w.bankIfsc || ''})${
+                  w.bankMobileNumber ? ` · Mob: ${w.bankMobileNumber}` : ''
+                }`.trim()
               : w.upiId || '';
             const statusLabel: HistoryRow['statusLabel'] =
               w.status === 'approved'
@@ -1520,7 +1586,7 @@ export function AdminCommandPanel({
               category: 'withdrawals',
               typeLabel: 'Withdrawal',
               playerName: w.playerName || prof?.displayName || 'Player',
-              ffUid: prof?.ffUid || '',
+              ffUid: w.playerFfUid || prof?.ffUid || '',
               upiOrAccount,
               utr: w.adminNote || '',
               amount: Number(w.amount) || 0,
@@ -2609,22 +2675,46 @@ export function AdminCommandPanel({
               <div className="divide-y divide-white/[0.06]">
                 {visibleWithdrawals.map((wd) => {
                   const isBank = wd.payoutMethod === 'bank';
+                  const playerProfile = allUsers.find((u) => u.uid === wd.userId);
+                  const ffUid = wd.playerFfUid || playerProfile?.ffUid || '';
+                  const bankSummary = isBank
+                    ? `Holder: ${wd.bankHolderName || '-'} | A/C: ${wd.bankAccountNumber || '-'} | IFSC: ${wd.bankIfsc || '-'} | Mobile: ${wd.bankMobileNumber || '-'}`
+                    : '';
                   return (
                     <div
                       key={wd.id}
-                      className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                      className="p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4"
                     >
-                      <div className="space-y-2 min-w-0">
+                      <div className="space-y-2.5 min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                          <span className="font-mono-num text-base font-bold text-white">
+                          <span className="font-mono-num text-lg font-extrabold text-amber-300">
                             ₹{formatCoins(wd.amount)}
                           </span>
-                          <span className="text-sm text-slate-200 font-medium">{wd.playerName}</span>
+                          <span className="text-sm text-white font-semibold">{wd.playerName}</span>
+                          {ffUid ? (
+                            <span className="inline-flex items-center gap-1.5 text-xs font-mono-num text-slate-300 bg-[#0A0C0F] border border-white/10 rounded-md px-2 py-0.5">
+                              UID: {ffUid}
+                              <button
+                                type="button"
+                                onClick={() => void handleCopy(ffUid, `${wd.id}_uid`)}
+                                className="text-[#FB923C] hover:underline"
+                                title="Copy Free Fire UID"
+                              >
+                                {copiedKey === `${wd.id}_uid` ? (
+                                  <Check className="w-3 h-3" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                              </button>
+                            </span>
+                          ) : (
+                            <span className="text-xs text-slate-500">UID: —</span>
+                          )}
                           <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
                             {isBank ? 'Bank Transfer' : 'UPI'}
                           </span>
                           <span
-                            className={`text-xs font-medium ${
+                            className={`text-xs font-semibold ${
                               wd.status === 'approved'
                                 ? 'text-emerald-400'
                                 : wd.status === 'rejected'
@@ -2641,52 +2731,117 @@ export function AdminCommandPanel({
                         </div>
 
                         {isBank ? (
-                          <div className="grid sm:grid-cols-3 gap-x-6 gap-y-1.5 text-xs bg-[#0A0C0F] border border-white/[0.07] rounded-lg px-3.5 py-2.5">
-                            <div>
-                              <p className="text-slate-500 text-[10px] uppercase">Account Holder</p>
-                              <p className="text-slate-200 font-medium">{wd.bankHolderName || '—'}</p>
-                            </div>
-                            <div className="flex items-center justify-between gap-2">
-                              <div>
-                                <p className="text-slate-500 text-[10px] uppercase">Account Number</p>
-                                <p className="font-mono-num text-white">{wd.bankAccountNumber || '—'}</p>
+                          <div className="bg-[#0A0C0F] border border-white/[0.08] rounded-lg p-3 space-y-2.5">
+                            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="text-slate-500 text-[10px] uppercase">Account Holder</p>
+                                  <p className="text-slate-100 font-medium truncate">
+                                    {wd.bankHolderName || '—'}
+                                  </p>
+                                </div>
+                                {wd.bankHolderName && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleCopy(wd.bankHolderName || '', `${wd.id}_holder`)
+                                    }
+                                    className="text-[#FB923C] hover:underline shrink-0 text-[11px]"
+                                  >
+                                    {copiedKey === `${wd.id}_holder` ? 'Copied' : 'Copy'}
+                                  </button>
+                                )}
                               </div>
-                              {wd.bankAccountNumber && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleCopy(wd.bankAccountNumber || '', `${wd.id}_acc`)}
-                                  className="text-[#FB923C] hover:underline shrink-0"
-                                >
-                                  {copiedKey === `${wd.id}_acc` ? 'Copied' : 'Copy'}
-                                </button>
-                              )}
-                            </div>
-                            <div className="flex items-center justify-between gap-2">
-                              <div>
-                                <p className="text-slate-500 text-[10px] uppercase">IFSC Code</p>
-                                <p className="font-mono-num text-white">{wd.bankIfsc || '—'}</p>
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="text-slate-500 text-[10px] uppercase">Account Number</p>
+                                  <p className="font-mono-num text-white break-all">
+                                    {wd.bankAccountNumber || '—'}
+                                  </p>
+                                </div>
+                                {wd.bankAccountNumber && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleCopy(wd.bankAccountNumber || '', `${wd.id}_acc`)
+                                    }
+                                    className="text-[#FB923C] hover:underline shrink-0 text-[11px]"
+                                  >
+                                    {copiedKey === `${wd.id}_acc` ? 'Copied' : 'Copy'}
+                                  </button>
+                                )}
                               </div>
-                              {wd.bankIfsc && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleCopy(wd.bankIfsc || '', `${wd.id}_ifsc`)}
-                                  className="text-[#FB923C] hover:underline shrink-0"
-                                >
-                                  {copiedKey === `${wd.id}_ifsc` ? 'Copied' : 'Copy'}
-                                </button>
-                              )}
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="text-slate-500 text-[10px] uppercase">IFSC Code</p>
+                                  <p className="font-mono-num text-white">{wd.bankIfsc || '—'}</p>
+                                </div>
+                                {wd.bankIfsc && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleCopy(wd.bankIfsc || '', `${wd.id}_ifsc`)
+                                    }
+                                    className="text-[#FB923C] hover:underline shrink-0 text-[11px]"
+                                  >
+                                    {copiedKey === `${wd.id}_ifsc` ? 'Copied' : 'Copy'}
+                                  </button>
+                                )}
+                              </div>
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="text-slate-500 text-[10px] uppercase">Mobile Number</p>
+                                  <p className="font-mono-num text-white">
+                                    {wd.bankMobileNumber || '—'}
+                                  </p>
+                                </div>
+                                {wd.bankMobileNumber && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleCopy(wd.bankMobileNumber || '', `${wd.id}_mob`)
+                                    }
+                                    className="text-[#FB923C] hover:underline shrink-0 text-[11px]"
+                                  >
+                                    {copiedKey === `${wd.id}_mob` ? 'Copied' : 'Copy'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <div className="pt-2 border-t border-white/[0.06] flex justify-end">
+                              <button
+                                type="button"
+                                onClick={() => void handleCopy(bankSummary, `${wd.id}_all`)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-[#F97316]/15 border border-[#F97316]/35 text-[#FB923C] hover:bg-[#F97316]/25"
+                              >
+                                {copiedKey === `${wd.id}_all` ? (
+                                  <Check className="w-3 h-3" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                                {copiedKey === `${wd.id}_all` ? 'Copied All!' : 'Copy Bank Details'}
+                              </button>
                             </div>
                           </div>
                         ) : (
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
-                            <span className="font-mono-num text-white">{wd.upiId}</span>
+                          <div className="flex flex-wrap items-center gap-3 text-xs bg-[#0A0C0F] border border-white/[0.08] rounded-lg px-3.5 py-2.5 w-fit">
+                            <span className="text-slate-500 text-[10px] uppercase font-semibold">
+                              UPI ID
+                            </span>
+                            <span className="font-mono-num text-sm font-semibold text-white">
+                              {wd.upiId}
+                            </span>
                             <button
                               type="button"
                               onClick={() => void handleCopy(wd.upiId, wd.id)}
-                              className="inline-flex items-center gap-1 text-[#FB923C] hover:underline"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-[#F97316] hover:bg-[#EA580C] text-white"
                             >
-                              {copiedKey === wd.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                              {copiedKey === wd.id ? 'Copied' : 'Copy UPI'}
+                              {copiedKey === wd.id ? (
+                                <Check className="w-3.5 h-3.5" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                              {copiedKey === wd.id ? 'Copied!' : 'Copy UPI'}
                             </button>
                           </div>
                         )}
@@ -2712,7 +2867,7 @@ export function AdminCommandPanel({
                             type="button"
                             disabled={busyId === wd.id}
                             onClick={() => void handleWithdrawalAction(wd, 'approve')}
-                            className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white"
+                            className="px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white"
                           >
                             Mark as Paid
                           </button>
@@ -2781,6 +2936,8 @@ export function AdminCommandPanel({
             <div className="divide-y divide-white/[0.06]">
               {filteredUsers.map((u) => {
                 const draft = coinInputs[u.uid] || { amount: '', note: '' };
+                const eligible = isWithdrawalEligible(u);
+                const manualWinner = (Number(u.matchesWon) || 0) >= 1;
                 return (
                   <div
                     key={u.uid}
@@ -2792,6 +2949,14 @@ export function AdminCommandPanel({
                         <span className="font-mono-num text-xs font-semibold text-[#FB923C]">
                           Balance: {formatCoins(u.walletBalance)} Coins
                         </span>
+                        {eligible ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
+                            <Trophy className="w-3 h-3" />
+                            Withdrawals Unlocked
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-slate-500">Withdrawals Locked</span>
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
                         {u.phoneNumber && (
@@ -2809,6 +2974,17 @@ export function AdminCommandPanel({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {!manualWinner && (
+                        <button
+                          type="button"
+                          disabled={winnerBusyUid === u.uid}
+                          onClick={() => void handleToggleMatchWinner(u, true)}
+                          className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+                        >
+                          <Trophy className="w-3.5 h-3.5" />
+                          {winnerBusyUid === u.uid ? 'Marking...' : 'Mark Match Winner'}
+                        </button>
+                      )}
                       <input
                         type="number"
                         min={1}

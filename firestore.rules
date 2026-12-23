@@ -64,7 +64,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'uid', 'displayName', 'email', 'ffUid', 'ffIgn', 'phoneNumber',
           'savedUpiId', 'walletBalance', 'totalWinnings',
-          'matchesPlayed', 'role', 'lastTxId', 'createdAt', 'updatedAt'
+          'matchesPlayed', 'matchesWon', 'role', 'lastTxId', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.uid) &&
         isValidString(data.displayName, 1, 80) &&
@@ -77,6 +77,7 @@ service cloud.firestore {
         isNonNegNumber(data.walletBalance, 10000000) &&
         isNonNegNumber(data.totalWinnings, 100000000) &&
         isNonNegNumber(data.matchesPlayed, 100000) &&
+        (!('matchesWon' in data) || isNonNegNumber(data.matchesWon, 100000)) &&
         data.role == 'player' &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -238,20 +239,22 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'userId', 'playerName', 'playerEmail', 'amount',
+          'userId', 'playerName', 'playerEmail', 'playerFfUid', 'amount',
           'payoutMethod', 'upiId', 'bankHolderName', 'bankAccountNumber',
-          'bankIfsc', 'status', 'adminNote', 'holdTxId',
+          'bankIfsc', 'bankMobileNumber', 'status', 'adminNote', 'holdTxId',
           'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.userId) &&
         isValidString(data.playerName, 1, 80) &&
         isValidString(data.playerEmail, 3, 180) &&
+        (!('playerFfUid' in data) || isValidString(data.playerFfUid, 0, 20)) &&
         isPosNumber(data.amount, 10, 50000) &&
         (!('payoutMethod' in data) || data.payoutMethod in ['upi', 'bank']) &&
         isValidString(data.upiId, 0, 100) &&
         (!('bankHolderName' in data) || isValidString(data.bankHolderName, 0, 80)) &&
         (!('bankAccountNumber' in data) || isValidString(data.bankAccountNumber, 0, 32)) &&
         (!('bankIfsc' in data) || isValidString(data.bankIfsc, 0, 16)) &&
+        (!('bankMobileNumber' in data) || isValidString(data.bankMobileNumber, 0, 20)) &&
         (
           (data.upiId.size() >= 5) ||
           (('payoutMethod' in data && data.payoutMethod == 'bank') &&
@@ -328,6 +331,11 @@ service cloud.firestore {
         isValidAutoDepositDoc(userId, txAfter);
     }
 
+    function isEligibleForWithdrawal(userId) {
+      let uData = get(/databases/$(database)/documents/users/$(userId)).data;
+      return uData.totalWinnings > 0 || ('matchesWon' in uData && uData.matchesWon >= 1);
+    }
+
     function isValidAtomicUserDebit(userId) {
       let txId = incoming().lastTxId;
       let txPath = /databases/$(database)/documents/walletTransactions/$(txId);
@@ -363,6 +371,7 @@ service cloud.firestore {
         incoming().walletBalance == 0 &&
         incoming().totalWinnings == 0 &&
         incoming().matchesPlayed == 0 &&
+        (!('matchesWon' in incoming()) || incoming().matchesWon == 0) &&
         incoming().role == 'player' &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
@@ -375,7 +384,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           (isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['walletBalance', 'totalWinnings', 'updatedAt'])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['walletBalance', 'totalWinnings', 'matchesWon', 'updatedAt'])) ||
           (isOwner(userId) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phoneNumber', 'ffUid', 'ffIgn', 'savedUpiId', 'updatedAt'])) ||
           (isOwner(userId) &&
@@ -586,6 +595,10 @@ service cloud.firestore {
         isValidWithdrawalRequest(incoming()) &&
         incoming().userId == request.auth.uid &&
         (!('email' in request.auth.token) || incoming().playerEmail.lower() == request.auth.token.email.lower()) &&
+        incoming().amount >= 50 &&
+        isEligibleForWithdrawal(request.auth.uid) &&
+        (!('payoutMethod' in incoming()) || incoming().payoutMethod != 'bank' ||
+          ('bankMobileNumber' in incoming() && incoming().bankMobileNumber.size() >= 10)) &&
         incoming().status == 'pending' &&
         incoming().adminNote == '' &&
         incoming().createdAt == request.time &&
@@ -625,7 +638,7 @@ service cloud.firestore {
                   incoming().amount == get(/databases/$(database)/documents/tournaments/$(incoming().tournamentId)).data.entryFee &&
                   existsAfter(/databases/$(database)/documents/tournaments/$(incoming().tournamentId)/registrations/$(request.auth.uid))) ||
                 (incoming().type == 'withdrawal_hold' &&
-                  incoming().amount >= 10 &&
+                  incoming().amount >= 50 &&
                   existsAfter(/databases/$(database)/documents/withdrawals/$(incoming().refId)) &&
                   getAfter(/databases/$(database)/documents/withdrawals/$(incoming().refId)).data.amount == incoming().amount &&
                   getAfter(/databases/$(database)/documents/withdrawals/$(incoming().refId)).data.userId == request.auth.uid)

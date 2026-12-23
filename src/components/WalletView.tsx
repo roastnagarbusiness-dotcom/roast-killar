@@ -1,4 +1,4 @@
-import { ArrowDownLeft, ArrowUpRight, Check, Plus, Save } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Check, Lock, Plus, Save, Trophy } from 'lucide-react';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   DepositRequest,
@@ -11,6 +11,7 @@ import {
   fetchUserDeposits,
   fetchUserWithdrawals,
   fetchWalletTransactions,
+  isWithdrawalEligible,
   updatePlayerProfile,
 } from '../lib/db';
 import { extractFriendlyError } from '../lib/firebase';
@@ -147,6 +148,17 @@ export function WalletView({
               Matches Played:{' '}
               <span className="text-white font-mono-num font-medium">{profile.matchesPlayed}</span>
             </span>
+            {isWithdrawalEligible(profile) ? (
+              <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
+                <Trophy className="w-3.5 h-3.5" />
+                Withdrawals Unlocked (Min ₹{FIELD_LIMITS.WITHDRAW_MIN})
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-amber-300 font-medium">
+                <Lock className="w-3.5 h-3.5" />
+                Win 1 Match to Unlock Withdraw (Min ₹{FIELD_LIMITS.WITHDRAW_MIN})
+              </span>
+            )}
           </div>
         </div>
 
@@ -312,6 +324,11 @@ export function WalletView({
                             <p className="text-[11px] text-slate-400">
                               A/C: {w.bankAccountNumber} · IFSC: {w.bankIfsc}
                             </p>
+                            {w.bankMobileNumber && (
+                              <p className="text-[11px] text-slate-400">
+                                Mobile: {w.bankMobileNumber}
+                              </p>
+                            )}
                           </div>
                         ) : (
                           w.upiId

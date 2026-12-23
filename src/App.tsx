@@ -38,6 +38,7 @@ import {
   RoomCredentialsModal,
   RulesModal,
   WithdrawModal,
+  WithdrawSubmittedInfo,
 } from './components/Modals';
 import { InstallAppModal, OFFICIAL_APP_URL } from './components/InstallAppModal';
 import { SupportModal } from './components/SupportModal';
@@ -125,6 +126,7 @@ function ArenaShell() {
   const [depositOpen, setDepositOpen] = useState(false);
   const [depositSuccess, setDepositSuccess] = useState<AutoDepositResult | null>(null);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
+  const [withdrawSuccess, setWithdrawSuccess] = useState<WithdrawSubmittedInfo | null>(null);
   const [installOpen, setInstallOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const [matchReadyAlert, setMatchReadyAlert] = useState<{
@@ -1007,12 +1009,75 @@ function ArenaShell() {
         <WithdrawModal
           profile={profile}
           onClose={() => setWithdrawOpen(false)}
-          onSubmitted={() => {
+          onSubmitted={(info) => {
             setWithdrawOpen(false);
             setWalletRefreshSignal((n) => n + 1);
-            notify('Withdrawal request submitted for Admin review.');
+            setWithdrawSuccess(info);
+            notify('Withdrawal request submitted!');
           }}
         />
+      )}
+
+      {withdrawSuccess && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Withdrawal Request Submitted"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setWithdrawSuccess(null);
+          }}
+        >
+          <div className="w-full max-w-sm bg-[#12151B] border border-emerald-500/40 rounded-2xl shadow-2xl p-6 text-center space-y-4">
+            <div className="w-14 h-14 mx-auto rounded-full bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center text-emerald-400">
+              <CheckCircle2 className="w-8 h-8" />
+            </div>
+            <div className="space-y-2">
+              <h2 className="font-display text-3xl font-extrabold tracking-wide text-white">
+                Request Submitted!
+              </h2>
+              <p className="text-sm text-slate-200 leading-relaxed">
+                Request Submitted! Please wait 10 minutes — your money will be sent to your UPI /
+                Bank Account.
+              </p>
+            </div>
+            <div className="px-4 py-3 rounded-xl bg-[#0A0C0F] border border-white/[0.08] text-left space-y-1.5 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Amount Deducted</span>
+                <span className="font-mono-num font-bold text-[#FB923C]">
+                  ₹{formatCoins(withdrawSuccess.amount)} ({formatCoins(withdrawSuccess.amount)} Coins)
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-400 shrink-0">Payout To</span>
+                <span className="font-mono-num text-white truncate">
+                  {withdrawSuccess.destination}
+                </span>
+              </div>
+              {withdrawSuccess.bankIfsc && (
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">IFSC</span>
+                  <span className="font-mono-num text-slate-200">{withdrawSuccess.bankIfsc}</span>
+                </div>
+              )}
+              {withdrawSuccess.bankMobileNumber && (
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">Mobile</span>
+                  <span className="font-mono-num text-slate-200">
+                    {withdrawSuccess.bankMobileNumber}
+                  </span>
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setWithdrawSuccess(null)}
+              className="w-full py-2.5 px-4 text-sm font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white"
+            >
+              OK
+            </button>
+          </div>
+        </div>
       )}
 
       {installOpen && (

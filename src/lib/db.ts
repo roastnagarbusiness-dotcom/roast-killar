@@ -65,6 +65,7 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
       walletBalance: 0,
       totalWinnings: 0,
       matchesPlayed: 0,
+      matchesWon: 0,
       role: 'player' as const,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -674,6 +675,11 @@ export interface WithdrawalPayoutInput {
   bankHolderName?: string;
   bankAccountNumber?: string;
   bankIfsc?: string;
+  bankMobileNumber?: string;
+}
+
+export function isWithdrawalEligible(profile: Pick<UserProfile, 'totalWinnings' | 'matchesWon'>): boolean {
+  return (Number(profile.totalWinnings) || 0) > 0 || (Number(profile.matchesWon) || 0) >= 1;
 }
 
 export async function submitWithdrawalRequest(
@@ -694,10 +700,19 @@ export async function submitWithdrawalRequest(
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '')
     .slice(0, FIELD_LIMITS.BANK_IFSC_MAX);
+  const cleanMobile = (payout.bankMobileNumber || '')
+    .trim()
+    .replace(/[^0-9]/g, '')
+    .slice(0, 15);
 
+  if (!isWithdrawalEligible(userProfile)) {
+    throw new Error(
+      'Withdrawals unlock after winning at least 1 match (or receiving winning coins from Admin).'
+    );
+  }
   if (cleanAmount < FIELD_LIMITS.WITHDRAW_MIN || cleanAmount > FIELD_LIMITS.WITHDRAW_MAX) {
     throw new Error(
-      `Withdrawal amount must be between ₹${FIELD_LIMITS.WITHDRAW_MIN} and ₹${FIELD_LIMITS.WITHDRAW_MAX}.`
+      `Minimum withdrawal amount is ₹${FIELD_LIMITS.WITHDRAW_MIN} (${FIELD_LIMITS.WITHDRAW_MIN} Coins).`
     );
   }
   if (method === 'upi') {
@@ -713,6 +728,9 @@ export async function submitWithdrawalRequest(
     }
     if (cleanIfsc.length < 4) {
       throw new Error('Please enter a valid IFSC code.');
+    }
+    if (cleanMobile.length < 10) {
+      throw new Error('Please enter a valid 10-digit mobile number.');
     }
   }
 
@@ -732,6 +750,11 @@ export async function submitWithdrawalRequest(
       const uSnap = await tx.get(uRef);
       if (!uSnap.exists()) throw new Error('User profile not found.');
       const uData = uSnap.data() as UserProfile;
+      if (!isWithdrawalEligible(uData)) {
+        throw new Error(
+          'Withdrawals unlock after winning at least 1 match (or receiving winning coins from Admin).'
+        );
+      }
       if (uData.walletBalance < cleanAmount) {
         throw new Error('Insufficient coin balance for this withdrawal.');
       }
@@ -751,12 +774,14 @@ export async function submitWithdrawalRequest(
         userId: userProfile.uid,
         playerName: uData.displayName.slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX),
         playerEmail: uData.email.slice(0, 180),
+        playerFfUid: (uData.ffUid || '').slice(0, FIELD_LIMITS.FF_UID_MAX),
         amount: cleanAmount,
         payoutMethod: method,
         upiId: method === 'upi' ? cleanUpi : '',
         bankHolderName: method === 'bank' ? cleanHolder : '',
         bankAccountNumber: method === 'bank' ? cleanAccount : '',
         bankIfsc: method === 'bank' ? cleanIfsc : '',
+        bankMobileNumber: method === 'bank' ? cleanMobile : '',
         status: 'pending',
         adminNote: '',
         holdTxId,
@@ -773,7 +798,12 @@ export async function submitWithdrawalRequest(
     });
     return withdrawalId;
   } catch (err) {
-    if (err instanceof Error && err.message.includes('Insufficient')) throw err;
+    if (
+      err instanceof Error &&
+      (err.message.includes('Insufficient') || err.message.includes('Withdrawals unlock'))
+    ) {
+      throw err;
+    }
     handleFirestoreError(err, OperationType.CREATE, `withdrawals/${withdrawalId}`);
   }
 }
@@ -962,6 +992,7 @@ export async function distributeMatchResultsAtomic(
           tx.update(uRef, {
             walletBalance: uData.walletBalance + totalPrize,
             totalWinnings: uData.totalWinnings + totalPrize,
+            matchesWon: (uData.matchesWon || 0) + 1,
             updatedAt: serverTimestamp(),
           });
 
@@ -1269,7 +1300,7 @@ export async function sendCoinsToUserAtomic(
   userId: string,
   amount: number,
   note = ''
-): Promise<{ newBalance: number }> {
+): Promise<{ newBalance: number; matchesWon: number }> {
   const cleanAmount = Math.round(amount);
   if (!Number.isFinite(cleanAmount) || cleanAmount < 1 || cleanAmount > 100000) {
     throw new Error('Enter a valid coin amount between 1 and 1,00,000.');
@@ -1284,10 +1315,12 @@ export async function sendCoinsToUserAtomic(
       if (!uSnap.exists()) throw new Error('Player wallet not found.');
       const uData = uSnap.data() as UserProfile;
       const newBalance = (uData.walletBalance || 0) + cleanAmount;
+      const newWins = (uData.matchesWon || 0) + 1;
 
       tx.update(uRef, {
         walletBalance: newBalance,
         totalWinnings: (uData.totalWinnings || 0) + cleanAmount,
+        matchesWon: newWins,
         updatedAt: serverTimestamp(),
       });
 
@@ -1303,11 +1336,34 @@ export async function sendCoinsToUserAtomic(
         createdAt: serverTimestamp(),
       });
 
-      return { newBalance };
+      return { newBalance, matchesWon: newWins };
     });
   } catch (err) {
     if (err instanceof Error && err.message.includes('not found')) throw err;
     handleFirestoreError(err, OperationType.WRITE, `users/${userId}`);
+  }
+}
+
+export async function setPlayerMatchWinner(
+  userId: string,
+  isWinner: boolean
+): Promise<number> {
+  const uRef = doc(db, 'users', userId);
+  try {
+    return await runTransaction(db, async (tx) => {
+      const uSnap = await tx.get(uRef);
+      if (!uSnap.exists()) throw new Error('Player profile not found.');
+      const uData = uSnap.data() as UserProfile;
+      const nextWins = isWinner ? Math.max(1, Number(uData.matchesWon) || 0) : 0;
+      tx.update(uRef, {
+        matchesWon: nextWins,
+        updatedAt: serverTimestamp(),
+      });
+      return nextWins;
+    });
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('not found')) throw err;
+    handleFirestoreError(err, OperationType.UPDATE, `users/${userId}`);
   }
 }
 

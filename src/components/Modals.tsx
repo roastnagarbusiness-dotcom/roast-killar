@@ -30,6 +30,7 @@ import {
   fetchPaymentSettings,
   fetchRoomCredentials,
   fetchTournamentLeaderboard,
+  isWithdrawalEligible,
   joinTournamentAtomic,
   submitDepositRequest,
   submitWithdrawalRequest,
@@ -1112,6 +1113,15 @@ export function DepositModal({
 }
 
 /* ─────────────────────────── WITHDRAW MODAL ─────────────────────────── */
+export interface WithdrawSubmittedInfo {
+  amount: number;
+  payoutMethod: PayoutMethod;
+  destination: string;
+  bankHolderName?: string;
+  bankIfsc?: string;
+  bankMobileNumber?: string;
+}
+
 export function WithdrawModal({
   profile,
   onClose,
@@ -1119,44 +1129,66 @@ export function WithdrawModal({
 }: {
   profile: UserProfile;
   onClose: () => void;
-  onSubmitted: () => void;
+  onSubmitted: (info: WithdrawSubmittedInfo) => void;
 }) {
   const [method, setMethod] = useState<PayoutMethod>('upi');
   const [upiId, setUpiId] = useState(profile.savedUpiId || '');
   const [bankHolderName, setBankHolderName] = useState(profile.displayName || '');
   const [bankAccountNumber, setBankAccountNumber] = useState('');
   const [bankIfsc, setBankIfsc] = useState('');
+  const [bankMobileNumber, setBankMobileNumber] = useState(profile.phoneNumber || '');
   const [amount, setAmount] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  const eligible = isWithdrawalEligible(profile);
+  const hasMinBalance = profile.walletBalance >= FIELD_LIMITS.WITHDRAW_MIN;
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
+    if (!eligible) {
+      setError(
+        'Win at least 1 match (or receive winning coins from Admin) to unlock withdrawals.'
+      );
+      return;
+    }
     const numAmount = Math.round(Number(amount));
     if (!Number.isFinite(numAmount) || numAmount < FIELD_LIMITS.WITHDRAW_MIN) {
-      setError(`Minimum withdrawal is ₹${FIELD_LIMITS.WITHDRAW_MIN} (${FIELD_LIMITS.WITHDRAW_MIN} Coins).`);
+      setError(
+        `Minimum withdrawal is ₹${FIELD_LIMITS.WITHDRAW_MIN} (${FIELD_LIMITS.WITHDRAW_MIN} Coins).`
+      );
       return;
     }
     if (numAmount > profile.walletBalance) {
       setError('Amount exceeds your available coin balance.');
       return;
     }
-    if (method === 'upi' && !upiId.trim().includes('@')) {
+    const cleanUpi = upiId.trim();
+    const cleanHolder = bankHolderName.trim();
+    const cleanAcc = bankAccountNumber.trim();
+    const cleanIfsc = bankIfsc.trim().toUpperCase();
+    const cleanMobile = bankMobileNumber.replace(/[^0-9]/g, '');
+
+    if (method === 'upi' && !cleanUpi.includes('@')) {
       setError('Enter a valid UPI ID (e.g., player@fam or player@upi).');
       return;
     }
     if (method === 'bank') {
-      if (bankHolderName.trim().length < 2) {
+      if (cleanHolder.length < 2) {
         setError('Enter the bank account holder name.');
         return;
       }
-      if (bankAccountNumber.trim().length < 6) {
+      if (cleanAcc.length < 6) {
         setError('Enter a valid bank account number.');
         return;
       }
-      if (bankIfsc.trim().length < 4) {
+      if (cleanIfsc.length < 4) {
         setError('Enter a valid bank IFSC code.');
+        return;
+      }
+      if (cleanMobile.length < 10) {
+        setError('Enter a valid 10-digit mobile number.');
         return;
       }
     }
@@ -1165,12 +1197,20 @@ export function WithdrawModal({
     try {
       await submitWithdrawalRequest(profile, numAmount, {
         payoutMethod: method,
-        upiId,
-        bankHolderName,
-        bankAccountNumber,
-        bankIfsc,
+        upiId: cleanUpi,
+        bankHolderName: cleanHolder,
+        bankAccountNumber: cleanAcc,
+        bankIfsc: cleanIfsc,
+        bankMobileNumber: cleanMobile,
       });
-      onSubmitted();
+      onSubmitted({
+        amount: numAmount,
+        payoutMethod: method,
+        destination: method === 'upi' ? cleanUpi : `A/C ${cleanAcc}`,
+        bankHolderName: method === 'bank' ? cleanHolder : undefined,
+        bankIfsc: method === 'bank' ? cleanIfsc : undefined,
+        bankMobileNumber: method === 'bank' ? cleanMobile : undefined,
+      });
     } catch (err) {
       setError(extractFriendlyError(err, 'Could not submit withdrawal request.'));
     } finally {
@@ -1181,16 +1221,36 @@ export function WithdrawModal({
   return (
     <ModalFrame
       title="Withdraw Coins"
-      subtitle="1 Coin = ₹1 · Paid via FamPay to your UPI ID or Bank Account"
+      subtitle="Minimum ₹50 (50 Coins) · Paid via UPI or Bank Transfer"
       onClose={onClose}
       maxWidth="max-w-md"
     >
-      <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-[#0A0C0F] border border-white/[0.08] mb-5">
+      <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-[#0A0C0F] border border-white/[0.08] mb-4">
         <span className="text-xs text-slate-400">Available Balance</span>
         <span className="font-mono-num text-sm font-semibold text-[#FB923C]">
           {formatCoins(profile.walletBalance)} Coins (₹{formatCoins(profile.walletBalance)})
         </span>
       </div>
+
+      {/* Match Winner Unlock Status */}
+      {!eligible ? (
+        <div className="mb-4 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/35 flex items-start gap-2.5 text-xs text-amber-200 leading-relaxed">
+          <Lock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-semibold text-amber-300">Withdrawal Locked</p>
+            <p className="mt-0.5 text-amber-200/85">
+              You must win at least 1 match (or receive winning coins from Admin) to unlock
+              withdrawals. Minimum withdrawal is ₹{FIELD_LIMITS.WITHDRAW_MIN} (
+              {FIELD_LIMITS.WITHDRAW_MIN} Coins).
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center gap-2 text-xs text-emerald-300">
+          <Trophy className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>Withdrawal Unlocked — Winner Verified</span>
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {/* Payout Method Toggle */}
@@ -1222,20 +1282,32 @@ export function WithdrawModal({
         </div>
 
         <div>
-          <label htmlFor="wd-amount" className="block text-xs font-medium text-slate-300 mb-1.5">
-            Withdrawal Amount (Coins / ₹)
-          </label>
+          <div className="flex items-center justify-between mb-1.5">
+            <label htmlFor="wd-amount" className="block text-xs font-medium text-slate-300">
+              Withdrawal Amount (Coins / ₹)
+            </label>
+            <span className="text-[11px] text-slate-400 font-mono-num">
+              Min: ₹{FIELD_LIMITS.WITHDRAW_MIN}
+            </span>
+          </div>
           <input
             id="wd-amount"
             type="number"
             min={FIELD_LIMITS.WITHDRAW_MIN}
             max={Math.max(FIELD_LIMITS.WITHDRAW_MIN, Math.floor(profile.walletBalance))}
             required
+            disabled={!eligible}
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
-            placeholder="Enter coin amount"
-            className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
+            placeholder={`Minimum ${FIELD_LIMITS.WITHDRAW_MIN} Coins`}
+            className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316] disabled:opacity-50"
           />
+          {eligible && !hasMinBalance && (
+            <p className="mt-1 text-[11px] text-amber-300">
+              You need at least {FIELD_LIMITS.WITHDRAW_MIN} Coins (₹{FIELD_LIMITS.WITHDRAW_MIN}) to
+              submit a withdrawal.
+            </p>
+          )}
         </div>
 
         {method === 'upi' ? (
@@ -1247,11 +1319,12 @@ export function WithdrawModal({
               id="wd-upi"
               type="text"
               required
+              disabled={!eligible}
               maxLength={FIELD_LIMITS.UPI_ID_MAX}
               value={upiId}
               onChange={(e) => setUpiId(e.target.value)}
               placeholder="yourname@fam or yourname@upi"
-              className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
+              className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316] disabled:opacity-50"
             />
           </div>
         ) : (
@@ -1264,11 +1337,12 @@ export function WithdrawModal({
                 id="wd-holder"
                 type="text"
                 required
+                disabled={!eligible}
                 maxLength={FIELD_LIMITS.BANK_HOLDER_MAX}
                 value={bankHolderName}
                 onChange={(e) => setBankHolderName(e.target.value)}
                 placeholder="Name as on bank passbook"
-                className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
+                className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316] disabled:opacity-50"
               />
             </div>
 
@@ -1281,35 +1355,59 @@ export function WithdrawModal({
                 type="text"
                 inputMode="numeric"
                 required
+                disabled={!eligible}
                 maxLength={FIELD_LIMITS.BANK_ACCOUNT_MAX}
                 value={bankAccountNumber}
                 onChange={(e) => setBankAccountNumber(e.target.value.replace(/[^0-9]/g, ''))}
                 placeholder="Enter account number"
-                className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
+                className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316] disabled:opacity-50"
               />
             </div>
 
-            <div>
-              <label htmlFor="wd-ifsc" className="block text-xs font-medium text-slate-300 mb-1.5">
-                IFSC Code
-              </label>
-              <input
-                id="wd-ifsc"
-                type="text"
-                required
-                maxLength={FIELD_LIMITS.BANK_IFSC_MAX}
-                value={bankIfsc}
-                onChange={(e) => setBankIfsc(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
-                placeholder="e.g. SBIN0001234"
-                className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="wd-ifsc" className="block text-xs font-medium text-slate-300 mb-1.5">
+                  IFSC Code
+                </label>
+                <input
+                  id="wd-ifsc"
+                  type="text"
+                  required
+                  disabled={!eligible}
+                  maxLength={FIELD_LIMITS.BANK_IFSC_MAX}
+                  value={bankIfsc}
+                  onChange={(e) => setBankIfsc(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+                  placeholder="e.g. SBIN0001234"
+                  className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316] disabled:opacity-50"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="wd-mobile" className="block text-xs font-medium text-slate-300 mb-1.5">
+                  Mobile Number
+                </label>
+                <input
+                  id="wd-mobile"
+                  type="tel"
+                  inputMode="numeric"
+                  required
+                  disabled={!eligible}
+                  maxLength={10}
+                  value={bankMobileNumber}
+                  onChange={(e) =>
+                    setBankMobileNumber(e.target.value.replace(/[^0-9]/g, '').slice(0, 10))
+                  }
+                  placeholder="10-digit mobile"
+                  className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316] disabled:opacity-50"
+                />
+              </div>
             </div>
           </div>
         )}
 
         <p className="text-xs text-slate-400 leading-relaxed">
-          Requested coins are deducted immediately while pending. If Admin rejects the request, the
-          full coin amount is refunded automatically.
+          Requested coins are deducted immediately. Payouts are sent within 10 minutes after
+          submission (or refunded automatically if rejected).
         </p>
 
         {error && <p className="text-xs text-red-400">{error}</p>}
@@ -1324,7 +1422,7 @@ export function WithdrawModal({
           </button>
           <button
             type="submit"
-            disabled={submitting || profile.walletBalance < FIELD_LIMITS.WITHDRAW_MIN}
+            disabled={submitting || !eligible || !hasMinBalance}
             className="px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-50 text-white"
           >
             {submitting ? 'Submitting...' : 'Submit Withdrawal'}
