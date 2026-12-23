@@ -253,7 +253,7 @@ export function WalletView({
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-white/[0.08] text-xs text-slate-400 text-left">
-                      <th className="pb-2.5 pr-3 font-medium">UTR</th>
+                      <th className="pb-2.5 pr-3 font-medium">Payment Details</th>
                       <th className="pb-2.5 px-3 font-medium">Date</th>
                       <th className="pb-2.5 px-3 font-medium">Status</th>
                       <th className="pb-2.5 pl-3 font-medium text-right">Amount</th>
@@ -263,7 +263,12 @@ export function WalletView({
                     {deposits.map((d) => (
                       <tr key={d.id} className="hover:bg-white/[0.02]">
                         <td className="py-3 pr-3 font-mono-num text-xs text-slate-200">
-                          {d.utr}
+                          <span className="font-sans font-medium text-white">
+                            {d.paymentApp ? `via ${d.paymentApp}` : d.utr ? `UTR: ${d.utr}` : 'UPI Deposit'}
+                          </span>
+                          {d.paymentApp && d.utr && (
+                            <p className="text-[11px] text-slate-400 mt-0.5">UTR: {d.utr}</p>
+                          )}
                           {d.payerUpiId && (
                             <p className="text-[11px] text-slate-400 mt-0.5">UPI: {d.payerUpiId}</p>
                           )}

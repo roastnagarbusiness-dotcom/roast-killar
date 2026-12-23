@@ -549,24 +549,16 @@ export async function joinTournamentAtomic(
 export async function submitDepositRequest(
   userProfile: UserProfile,
   amount: number,
-  utr: string,
-  payerUpiId = '',
+  paymentApp = 'PhonePe',
   screenshotDataUrl?: string,
   screenshotMimeType?: AllowedMimeType
 ): Promise<string> {
   const cleanAmount = Math.round(amount);
-  const cleanUtr = utr.trim();
-  const cleanPayerUpi = payerUpiId.trim().slice(0, FIELD_LIMITS.UPI_ID_MAX);
+  const cleanApp = paymentApp.trim().slice(0, 40) || 'UPI App';
   if (cleanAmount < FIELD_LIMITS.DEPOSIT_MIN || cleanAmount > FIELD_LIMITS.DEPOSIT_MAX) {
     throw new Error(
       `Deposit amount must be between ₹${FIELD_LIMITS.DEPOSIT_MIN} and ₹${FIELD_LIMITS.DEPOSIT_MAX}.`
     );
-  }
-  if (!REGEX_PATTERNS.UTR_12.test(cleanUtr)) {
-    throw new Error('UTR / Reference Number must be exactly 12 numeric digits.');
-  }
-  if (cleanPayerUpi && !cleanPayerUpi.includes('@')) {
-    throw new Error('Please enter a valid UPI ID (e.g., yourname@ybl or yourname@fam).');
   }
 
   const hasScreenshot = Boolean(screenshotDataUrl && screenshotMimeType);
@@ -588,9 +580,10 @@ export async function submitDepositRequest(
       playerName: userProfile.displayName.slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX),
       playerEmail: userProfile.email.slice(0, 180),
       playerFfUid: (userProfile.ffUid || '').trim().slice(0, FIELD_LIMITS.FF_UID_MAX),
-      payerUpiId: cleanPayerUpi,
+      payerUpiId: '',
+      paymentApp: cleanApp,
       amount: cleanAmount,
-      utr: cleanUtr,
+      utr: '',
       screenshotMediaId: mediaId,
       status: 'pending',
       adminNote: '',
@@ -747,7 +740,13 @@ export async function approveDepositAtomic(deposit: DepositRequest, note = ''): 
         type: 'deposit',
         amount: dData.amount,
         direction: 'credit',
-        label: `Deposit Approved · +${dData.amount} Coins · UTR ${dData.utr}`.slice(0, 140),
+        label: (
+          dData.utr
+            ? `Deposit Accepted · +${dData.amount} Coins · UTR ${dData.utr}`
+            : `Deposit Accepted · +${dData.amount} Coins${
+                dData.paymentApp ? ` via ${dData.paymentApp}` : ''
+              }`
+        ).slice(0, 140),
         tournamentId: '',
         refId: deposit.id,
         createdAt: serverTimestamp(),

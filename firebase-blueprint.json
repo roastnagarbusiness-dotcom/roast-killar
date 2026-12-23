@@ -185,7 +185,7 @@
     },
     "DepositRequest": {
       "title": "DepositRequest",
-      "description": "Player coin deposit request with 12-digit UTR, payer UPI ID, Free Fire UID, and optional screenshot reference.",
+      "description": "Player coin deposit request with payment app, amount, Free Fire UID, and optional screenshot reference (legacy UTR/payerUpiId supported).",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "maxLength": 128 },
@@ -193,8 +193,9 @@
         "playerEmail": { "type": "string", "maxLength": 180 },
         "playerFfUid": { "type": "string", "maxLength": 20 },
         "payerUpiId": { "type": "string", "maxLength": 100 },
+        "paymentApp": { "type": "string", "maxLength": 40 },
         "amount": { "type": "number" },
-        "utr": { "type": "string", "minLength": 12, "maxLength": 12, "pattern": "^[0-9]{12}$" },
+        "utr": { "type": "string", "maxLength": 20 },
         "screenshotMediaId": { "type": "string", "maxLength": 128 },
         "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
         "adminNote": { "type": "string", "maxLength": 240 },

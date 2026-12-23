@@ -115,6 +115,8 @@ export interface LeaderboardEntry {
   createdAt: Timestamp;
 }
 
+export type DepositAppOption = 'PhonePe' | 'Google Pay' | 'FamPay';
+
 export interface DepositRequest {
   id: string;
   userId: string;
@@ -122,6 +124,7 @@ export interface DepositRequest {
   playerEmail: string;
   playerFfUid?: string;
   payerUpiId?: string;
+  paymentApp?: string;
   amount: number;
   utr: string;
   screenshotMediaId: string;

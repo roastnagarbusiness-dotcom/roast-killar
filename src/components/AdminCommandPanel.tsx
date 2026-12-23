@@ -877,29 +877,25 @@ export function AdminCommandPanel({
                         )}
                         <div className="text-sm text-white min-w-0 space-y-1">
                           <p className="leading-snug">
-                            <span className="font-semibold text-[#FB923C]">
-                              New Deposit Request from ROAST KILLAR App:{' '}
-                            </span>
+                            <span className="font-semibold text-[#FB923C]">New Deposit: </span>
                             <span className="font-semibold">{dep.playerName}</span>{' '}
                             <span className="text-xs font-mono-num text-slate-300">
                               (UID: {ffUidDisplay})
                             </span>{' '}
-                            paid{' '}
+                            sent{' '}
                             <span className="font-mono-num font-bold text-emerald-400">
                               ₹{formatCoins(dep.amount)}
                             </span>{' '}
-                            | UTR:{' '}
-                            <span className="font-mono-num font-semibold text-white">{dep.utr}</span>{' '}
-                            | Time:{' '}
-                            <span className="font-mono-num text-xs text-slate-300">
-                              {formatExactDateTime(dep.createdAt)}
+                            via{' '}
+                            <span className="font-semibold text-white">
+                              {dep.paymentApp || 'UPI App'}
                             </span>
                           </p>
-                          {dep.payerUpiId && (
-                            <p className="text-xs text-slate-400 font-mono-num">
-                              Payer UPI: {dep.payerUpiId}
-                            </p>
-                          )}
+                          <p className="text-xs text-slate-400 font-mono-num">
+                            {formatExactDateTime(dep.createdAt)}
+                            {dep.utr ? ` · UTR: ${dep.utr}` : ''}
+                            {dep.payerUpiId ? ` · UPI: ${dep.payerUpiId}` : ''}
+                          </p>
                         </div>
                       </div>
 
@@ -956,21 +952,19 @@ export function AdminCommandPanel({
             </div>
             <div className="p-4 space-y-3">
               <p className="text-xs text-slate-100 leading-relaxed">
-                <span className="font-semibold text-[#FB923C]">
-                  New Deposit Request from ROAST KILLAR App:{' '}
-                </span>
+                <span className="font-semibold text-[#FB923C]">New Deposit: </span>
                 <span className="font-semibold">{livePopupDeposit.playerName}</span>{' '}
-                <span className="font-mono-num text-slate-300">(UID: {ffUidDisplay})</span> paid{' '}
+                <span className="font-mono-num text-slate-300">(UID: {ffUidDisplay})</span> sent{' '}
                 <span className="font-mono-num font-bold text-emerald-400">
                   ₹{formatCoins(livePopupDeposit.amount)}
                 </span>{' '}
-                | UTR:{' '}
-                <span className="font-mono-num font-semibold text-white">
-                  {livePopupDeposit.utr}
-                </span>{' '}
-                | Time:{' '}
-                <span className="font-mono-num text-slate-300">
+                via{' '}
+                <span className="font-semibold text-white">
+                  {livePopupDeposit.paymentApp || 'UPI App'}
+                </span>
+                <span className="block text-[11px] font-mono-num text-slate-400 mt-1">
                   {formatExactDateTime(livePopupDeposit.createdAt)}
+                  {livePopupDeposit.utr ? ` · UTR: ${livePopupDeposit.utr}` : ''}
                 </span>
               </p>
 
@@ -1103,7 +1097,7 @@ export function AdminCommandPanel({
               typeLabel: 'Deposit',
               playerName: d.playerName || prof?.displayName || 'Player',
               ffUid: d.playerFfUid || prof?.ffUid || '',
-              upiOrAccount: d.payerUpiId || '',
+              upiOrAccount: d.paymentApp ? `via ${d.paymentApp}` : d.payerUpiId || '',
               utr: d.utr || '',
               amount: Number(d.amount) || 0,
               amountSign: '+',
@@ -1253,7 +1247,7 @@ export function AdminCommandPanel({
                     <tr className="border-b border-white/[0.08] text-xs text-slate-400 text-left">
                       <th className="py-3 px-4 font-medium">Type</th>
                       <th className="py-3 px-3 font-medium">Player &amp; FF UID</th>
-                      <th className="py-3 px-3 font-medium">UPI ID / 12-Digit UTR</th>
+                      <th className="py-3 px-3 font-medium">Payment App / Details</th>
                       <th className="py-3 px-3 font-medium text-right">Amount / Coins</th>
                       <th className="py-3 px-3 font-medium">Match Mode Joined</th>
                       <th className="py-3 px-3 font-medium">Exact Date &amp; Time</th>
@@ -1998,7 +1992,10 @@ export function AdminCommandPanel({
                   Pending Deposits &amp; Verification Queue
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Verify the UTR and screenshot proof, then click <span className="text-emerald-400 font-semibold">Accept</span> to credit 1 Rupee = 1 Coin automatically or <span className="text-red-400 font-semibold">Reject</span> (0 coins added).
+                  Verify the payment in your PhonePe, Google Pay, or FamPay app, then click{' '}
+                  <span className="text-emerald-400 font-semibold">Accept</span> to credit 1 Rupee =
+                  1 Coin automatically or <span className="text-red-400 font-semibold">Reject</span>{' '}
+                  (0 coins added).
                 </p>
               </div>
               <button
@@ -2106,15 +2103,24 @@ export function AdminCommandPanel({
                               )}
                             </div>
                             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
-                              <span className="font-mono-num text-white">UTR: {dep.utr}</span>
-                              <button
-                                type="button"
-                                onClick={() => void handleCopy(dep.utr, dep.id)}
-                                className="inline-flex items-center gap-1 text-[#FB923C] hover:underline"
-                              >
-                                {copiedKey === dep.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                                {copiedKey === dep.id ? 'Copied' : 'Copy UTR'}
-                              </button>
+                              <span className="font-medium text-white">
+                                via {dep.paymentApp || 'UPI App'}
+                              </span>
+                              {dep.utr && (
+                                <>
+                                  <span className="font-mono-num text-slate-300">
+                                    UTR: {dep.utr}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleCopy(dep.utr, dep.id)}
+                                    className="inline-flex items-center gap-1 text-[#FB923C] hover:underline"
+                                  >
+                                    {copiedKey === dep.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                                    {copiedKey === dep.id ? 'Copied' : 'Copy UTR'}
+                                  </button>
+                                </>
+                              )}
                               <span className="font-mono-num text-slate-400">
                                 {formatExactDateTime(dep.createdAt)}
                               </span>
@@ -2583,7 +2589,7 @@ export function AdminCommandPanel({
               onChange={(e) =>
                 setPaySettings((prev) => ({ ...prev, instructions: e.target.value }))
               }
-              placeholder="e.g. Pay exact amount and enter your 12-digit UTR for quick coin approval."
+              placeholder="e.g. Pay exact amount via PhonePe, Google Pay, or FamPay, then tap I Have Paid."
               className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
             />
           </div>

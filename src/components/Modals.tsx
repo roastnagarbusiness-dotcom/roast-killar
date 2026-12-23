@@ -12,12 +12,12 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_FAMPAY_UPI,
+  DepositAppOption,
   FAMPAY_QUICK_AMOUNTS,
   FIELD_LIMITS,
   LeaderboardEntry,
   PaymentSettings,
   PayoutMethod,
-  REGEX_PATTERNS,
   Registration,
   RoomCredentials,
   Tournament,
@@ -579,8 +579,7 @@ export function DepositModal({
   const [copiedUpi, setCopiedUpi] = useState(false);
 
   const [amount, setAmount] = useState('40');
-  const [utr, setUtr] = useState('');
-  const [payerUpiId, setPayerUpiId] = useState(profile.savedUpiId || '');
+  const [selectedApp, setSelectedApp] = useState<DepositAppOption>('FamPay');
   const [screenshot, setScreenshot] = useState<CompressedImage | null>(null);
   const [compressing, setCompressing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -609,26 +608,39 @@ export function DepositModal({
     effectivePayee
   )}${numericAmount > 0 ? `&am=${encodeURIComponent(String(numericAmount))}` : ''}&cu=INR`;
 
-  const upiApps = [
+  const upiApps: Array<{
+    id: string;
+    appName: DepositAppOption;
+    label: string;
+    href: string;
+    activeClass: string;
+    idleClass: string;
+  }> = [
     {
       id: 'phonepe',
-      label: 'Pay via PhonePe',
+      appName: 'PhonePe',
+      label: 'PhonePe',
       href: upiIntentUrl,
-      accent: 'hover:border-violet-400/70 hover:bg-violet-500/15',
+      activeClass: 'border-violet-400 bg-violet-500/20 text-white',
+      idleClass: 'border-white/15 bg-[#181C24] text-slate-200 hover:border-violet-400/70 hover:bg-violet-500/15',
     },
     {
       id: 'gpay',
-      label: 'Pay via Google Pay',
+      appName: 'Google Pay',
+      label: 'Google Pay',
       href: upiIntentUrl,
-      accent: 'hover:border-sky-400/70 hover:bg-sky-500/15',
+      activeClass: 'border-sky-400 bg-sky-500/20 text-white',
+      idleClass: 'border-white/15 bg-[#181C24] text-slate-200 hover:border-sky-400/70 hover:bg-sky-500/15',
     },
     {
       id: 'fampay',
-      label: 'Pay via FamPay',
+      appName: 'FamPay',
+      label: 'FamPay',
       href: upiIntentUrl,
-      accent: 'hover:border-[#F97316]/80 hover:bg-[#F97316]/15',
+      activeClass: 'border-[#F97316] bg-[#F97316]/20 text-white',
+      idleClass: 'border-white/15 bg-[#181C24] text-slate-200 hover:border-[#F97316]/80 hover:bg-[#F97316]/15',
     },
-  ] as const;
+  ];
 
   async function handleCopyUpi() {
     const ok = await copyToClipboard(effectiveUpiId);
@@ -674,23 +686,12 @@ export function DepositModal({
       );
       return;
     }
-    const cleanPayerUpi = payerUpiId.trim();
-    if (cleanPayerUpi && !cleanPayerUpi.includes('@')) {
-      setError('Please enter a valid UPI ID (e.g., yourname@ybl, @okaxis, or @fam).');
-      return;
-    }
-    if (!REGEX_PATTERNS.UTR_12.test(utr.trim())) {
-      setError('Please enter your exact 12-digit UTR / Transaction ID.');
-      return;
-    }
-
     setSubmitting(true);
     try {
       await submitDepositRequest(
         profile,
         numAmount,
-        utr.trim(),
-        cleanPayerUpi,
+        selectedApp,
         screenshot?.dataUrl,
         screenshot?.mimeType
       );
@@ -808,7 +809,7 @@ export function DepositModal({
 
               <p className="text-[11px] text-slate-400 leading-relaxed">
                 {settings?.instructions ||
-                  'Pay exact amount via any UPI app below, then enter your UPI ID and 12-digit UTR to receive coins.'}
+                  'Scan the QR code or tap PhonePe, Google Pay, or FamPay below to pay directly, then tap "I Have Paid / Submit Payment".'}
               </p>
             </div>
           </div>
@@ -816,64 +817,35 @@ export function DepositModal({
           {/* Direct Pay via UPI App Intent Buttons */}
           <div>
             <p className="text-xs font-medium text-slate-300 mb-2">
-              Pay Directly via UPI App{' '}
+              Tap to Pay via UPI App{' '}
               {numericAmount > 0 ? (
                 <span className="font-mono-num text-[#FB923C]">(₹{numericAmount})</span>
               ) : null}
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              {upiApps.map((app) => (
-                <a
-                  key={app.id}
-                  href={app.href}
-                  className={`inline-flex items-center justify-center py-2.5 px-3 text-xs font-semibold rounded-lg bg-[#181C24] border border-white/15 text-white transition-colors whitespace-nowrap ${app.accent}`}
-                >
-                  {app.label}
-                </a>
-              ))}
+            <div className="grid grid-cols-3 gap-2.5">
+              {upiApps.map((app) => {
+                const isActive = selectedApp === app.appName;
+                return (
+                  <a
+                    key={app.id}
+                    href={app.href}
+                    onClick={() => setSelectedApp(app.appName)}
+                    className={`inline-flex items-center justify-center py-2.5 px-3 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap ${
+                      isActive ? app.activeClass : app.idleClass
+                    }`}
+                  >
+                    {app.label}
+                  </a>
+                );
+              })}
             </div>
             <p className="text-[11px] text-slate-500 mt-1.5">
-              Tapping a button opens your UPI app with{' '}
+              Opens your chosen app with{' '}
               <span className="font-mono-num text-slate-400">{effectiveUpiId}</span> (
               {effectivePayee}) and{' '}
               <span className="font-mono-num text-slate-400">₹{numericAmount || 'Amount'}</span>{' '}
-              pre-filled.
+              pre-filled. Selected app: <span className="text-[#FB923C] font-medium">{selectedApp}</span>.
             </p>
-          </div>
-
-          {/* After Paying: UTR + Payer UPI ID */}
-          <div className="grid sm:grid-cols-2 gap-4 pt-1 border-t border-white/[0.08]">
-            <div>
-              <label htmlFor="dep-utr" className="block text-xs font-medium text-slate-300 mb-1.5">
-                12-Digit UTR / Transaction ID
-              </label>
-              <input
-                id="dep-utr"
-                type="text"
-                inputMode="numeric"
-                required
-                maxLength={12}
-                value={utr}
-                onChange={(e) => setUtr(e.target.value.replace(/[^0-9]/g, '').slice(0, 12))}
-                placeholder="000000000000"
-                className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="dep-payer-upi" className="block text-xs font-medium text-slate-300 mb-1.5">
-                Your UPI ID (Optional)
-              </label>
-              <input
-                id="dep-payer-upi"
-                type="text"
-                maxLength={FIELD_LIMITS.UPI_ID_MAX}
-                value={payerUpiId}
-                onChange={(e) => setPayerUpiId(e.target.value)}
-                placeholder="yourname@ybl or @fam"
-                className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
-              />
-            </div>
           </div>
 
           {/* Optional Payment Screenshot */}
@@ -935,7 +907,7 @@ export function DepositModal({
               disabled={submitting || compressing}
               className="px-6 py-2.5 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-60 text-white"
             >
-              {submitting ? 'Submitting...' : 'Submit'}
+              {submitting ? 'Sending...' : 'I Have Paid / Submit Payment'}
             </button>
           </div>
         </form>
