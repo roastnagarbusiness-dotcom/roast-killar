@@ -120,7 +120,7 @@ export function WalletView({
   const statusLabel = (s: 'pending' | 'approved' | 'rejected', isWithdrawal = false) => {
     if (s === 'approved') {
       return (
-        <span className="text-emerald-400 font-medium">{isWithdrawal ? 'Paid' : 'Successful'}</span>
+        <span className="text-emerald-400 font-medium">{isWithdrawal ? 'Paid' : 'Accepted'}</span>
       );
     }
     if (s === 'rejected') return <span className="text-red-400 font-medium">Rejected</span>;
