@@ -1,5 +1,6 @@
 import { Download, Search, Share2, ShieldCheck, Users, WifiOff, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { track } from '@vercel/analytics';
 import {
   BATTLEGROUND_MODES,
   HERO_BANNER_URL,
@@ -259,6 +260,11 @@ function ArenaShell() {
   const totalAppUsers = Math.max(publicStats.registeredUsers, publicStats.appDownloads);
 
   function handleJoinClick(t: Tournament) {
+    track('Tournament Signup Started', {
+      tournamentId: t.id,
+      mode: t.mode,
+      signedIn: Boolean(user && profile),
+    });
     if (!user || !profile) {
       void signInWithGoogle();
       return;
