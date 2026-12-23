@@ -17,13 +17,16 @@ import {
   FAMPAY_QUICK_AMOUNTS,
   FIELD_LIMITS,
   LeaderboardEntry,
+  LobbySlot,
   PaymentSettings,
   PayoutMethod,
+  REGEX_PATTERNS,
   Registration,
   RoomCredentials,
   Tournament,
   UserProfile,
   getModeDisplayLabel,
+  getSlotAssignment,
 } from '../types';
 import {
   AutoDepositResult,
@@ -34,7 +37,9 @@ import {
   joinTournamentAtomic,
   submitDepositRequest,
   submitWithdrawalRequest,
+  subscribeLobbySlots,
 } from '../lib/db';
+import { TeamLobbyBoard } from './TeamLobbyBoard';
 import { extractFriendlyError } from '../lib/firebase';
 import {
   copyToClipboard,
@@ -116,6 +121,15 @@ export function RulesModal({
   onJoin: () => void;
   isJoined: boolean;
 }) {
+  const [lobbySlots, setLobbySlots] = useState<LobbySlot[]>([]);
+
+  useEffect(() => {
+    return subscribeLobbySlots(tournament.id, setLobbySlots);
+  }, [tournament.id]);
+
+  const occupied = Math.max(lobbySlots.length, tournament.filledSlots);
+  const isFull = occupied >= tournament.totalSlots;
+
   return (
     <ModalFrame
       title={tournament.title}
@@ -123,6 +137,7 @@ export function RulesModal({
         tournament.startTime
       )} at ${formatMatchTime(tournament.startTime)}`}
       onClose={onClose}
+      maxWidth="max-w-3xl"
     >
       <div className="grid grid-cols-3 gap-4 pb-4 mb-5 border-b border-white/[0.08]">
         <div>
@@ -145,6 +160,14 @@ export function RulesModal({
         </div>
       </div>
 
+      {/* Live Team A vs Team B / Bermuda Lobby */}
+      <div className="mb-5 space-y-2.5">
+        <h3 className="text-xs font-semibold tracking-wider text-slate-300 uppercase">
+          Live Match Lobby
+        </h3>
+        <TeamLobbyBoard tournament={tournament} slots={lobbySlots} compact />
+      </div>
+
       <h3 className="text-xs font-semibold tracking-wider text-slate-300 uppercase mb-2.5">
         Match Rules
       </h3>
@@ -165,9 +188,16 @@ export function RulesModal({
         >
           Close
         </button>
-        {!isJoined &&
-          tournament.status === 'upcoming' &&
-          tournament.filledSlots < tournament.totalSlots && (
+        {!isJoined && tournament.status === 'upcoming' && (
+          isFull ? (
+            <button
+              type="button"
+              disabled
+              className="px-5 py-2 text-xs font-bold rounded-lg bg-red-600/25 border border-red-500/45 text-red-300 cursor-not-allowed"
+            >
+              MATCH / TEAM FULL
+            </button>
+          ) : (
             <button
               type="button"
               onClick={() => {
@@ -178,13 +208,14 @@ export function RulesModal({
             >
               Join Match
             </button>
-          )}
+          )
+        )}
       </div>
     </ModalFrame>
   );
 }
 
-/* ─────────────────────────── JOIN MATCH MODAL ─────────────────────────── */
+/* ─────────────────────────── JOIN MATCH MODAL (2-STEP: UID/IGN -> TEAM A/B SLOT PICKER) ─────────────────────────── */
 export function JoinMatchModal({
   tournament,
   profile,
@@ -195,23 +226,71 @@ export function JoinMatchModal({
   tournament: Tournament;
   profile: UserProfile;
   onClose: () => void;
-  onJoined: (slotNumber: number) => void;
+  onJoined: (slotNumber: number, label?: string) => void;
   onOpenDeposit: () => void;
 }) {
+  const [step, setStep] = useState<'details' | 'slot'>('details');
   const [ffUid, setFfUid] = useState(profile.ffUid || '');
   const [ffIgn, setFfIgn] = useState(profile.ffIgn || '');
+  const [lobbySlots, setLobbySlots] = useState<LobbySlot[]>([]);
+  const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const insufficient = profile.walletBalance < tournament.entryFee;
+  useEffect(() => {
+    return subscribeLobbySlots(tournament.id, (rows) => {
+      setLobbySlots(rows);
+      setSelectedSlot((prev) => {
+        if (prev === null) return null;
+        return rows.some((r) => Number(r.slotNumber) === prev) ? null : prev;
+      });
+    });
+  }, [tournament.id]);
 
-  async function handleSubmit(e: FormEvent) {
+  const insufficient = profile.walletBalance < tournament.entryFee;
+  const occupiedCount = Math.max(lobbySlots.length, tournament.filledSlots);
+  const isFull = occupiedCount >= tournament.totalSlots;
+  const chosenLabel =
+    selectedSlot !== null
+      ? getSlotAssignment(selectedSlot, tournament.mode, tournament.totalSlots).label
+      : 'Auto-Assign Next Open Slot';
+
+  function handleContinueToSlots(e: FormEvent) {
     e.preventDefault();
     setError('');
+    const cleanUid = ffUid.trim();
+    const cleanIgn = ffIgn.trim();
+    if (!REGEX_PATTERNS.FF_UID.test(cleanUid) || cleanUid.length < FIELD_LIMITS.FF_UID_MIN) {
+      setError('Enter a valid numeric Free Fire UID (5–20 digits).');
+      return;
+    }
+    if (cleanIgn.length < FIELD_LIMITS.FF_IGN_MIN) {
+      setError('Enter your Free Fire Nickname (at least 2 characters).');
+      return;
+    }
+    if (isFull) {
+      setError('MATCH / TEAM FULL — all seats in this tournament are taken.');
+      return;
+    }
+    setStep('slot');
+  }
+
+  async function handleConfirmJoin() {
+    setError('');
+    if (isFull) {
+      setError('MATCH / TEAM FULL — all seats in this tournament are taken.');
+      return;
+    }
     setSubmitting(true);
     try {
-      const result = await joinTournamentAtomic(profile, tournament.id, ffUid, ffIgn);
-      onJoined(result.slotNumber);
+      const result = await joinTournamentAtomic(
+        profile,
+        tournament.id,
+        ffUid,
+        ffIgn,
+        selectedSlot
+      );
+      onJoined(result.slotNumber, result.label);
     } catch (err) {
       setError(extractFriendlyError(err, 'Could not complete registration.'));
     } finally {
@@ -221,24 +300,53 @@ export function JoinMatchModal({
 
   return (
     <ModalFrame
-      title="Join Tournament"
+      title={step === 'slot' ? 'Select Your Team & Slot' : 'Join Tournament'}
       subtitle={`${tournament.title} · Entry: ${
         tournament.entryFee === 0 ? 'Free' : `${formatCoins(tournament.entryFee)} Coins`
       }`}
       onClose={onClose}
-      maxWidth="max-w-md"
+      maxWidth={step === 'slot' ? 'max-w-3xl' : 'max-w-md'}
     >
-      <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-[#0A0C0F] border border-white/[0.08] mb-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 rounded-xl bg-[#0A0C0F] border border-white/[0.08] mb-5">
         <div className="flex items-center gap-2 text-xs text-slate-400">
           <Wallet className="w-4 h-4 text-[#FB923C]" />
           <span>Your Wallet Balance</span>
         </div>
-        <span className="font-mono-num text-sm font-semibold text-white">
-          {formatCoins(profile.walletBalance)} Coins
-        </span>
+        <div className="flex items-center gap-3 text-xs">
+          <span className="font-mono-num text-sm font-semibold text-white">
+            {formatCoins(profile.walletBalance)} Coins
+          </span>
+          {!insufficient && tournament.entryFee > 0 && (
+            <span className="font-mono-num font-bold text-emerald-400">
+              → After: {formatCoins(profile.walletBalance - tournament.entryFee)} Coins
+            </span>
+          )}
+        </div>
       </div>
 
-      {insufficient ? (
+      {isFull ? (
+        <div className="space-y-4">
+          <div className="p-4 rounded-xl bg-red-600/15 border border-red-500/45 text-center space-y-1.5">
+            <span className="inline-flex items-center px-3 py-1 rounded-md bg-red-600 text-white text-xs font-extrabold tracking-wider uppercase">
+              MATCH / TEAM FULL
+            </span>
+            <p className="text-xs text-slate-200 pt-1">
+              All {tournament.totalSlots} slots have been filled. No more players can join this
+              match.
+            </p>
+          </div>
+          <TeamLobbyBoard tournament={tournament} slots={lobbySlots} compact />
+          <div className="flex justify-end pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 text-xs font-semibold rounded-lg border border-white/12 text-slate-200 hover:bg-white/[0.05]"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      ) : insufficient ? (
         <div className="space-y-4">
           <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/35 space-y-1.5">
             <p className="text-sm font-bold text-red-400">Insufficient Coins</p>
@@ -278,16 +386,8 @@ export function JoinMatchModal({
             </button>
           </div>
         </div>
-      ) : (
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {tournament.entryFee > 0 && (
-            <div className="flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-xs">
-              <span className="text-slate-300">Balance after joining</span>
-              <span className="font-mono-num font-bold text-emerald-400">
-                {formatCoins(profile.walletBalance - tournament.entryFee)} Coins
-              </span>
-            </div>
-          )}
+      ) : step === 'details' ? (
+        <form onSubmit={handleContinueToSlots} className="space-y-4">
           <div>
             <label htmlFor="join-ff-uid" className="block text-xs font-medium text-slate-300 mb-1.5">
               Free Fire UID
@@ -306,7 +406,7 @@ export function JoinMatchModal({
 
           <div>
             <label htmlFor="join-ff-ign" className="block text-xs font-medium text-slate-300 mb-1.5">
-              In-Game Name (IGN)
+              Free Fire Nickname (IGN)
             </label>
             <input
               id="join-ff-ign"
@@ -320,6 +420,11 @@ export function JoinMatchModal({
             />
           </div>
 
+          <p className="text-xs text-slate-400">
+            Next, pick your open seat in Team A / Team B (or let the lobby auto-assign the next
+            available slot).
+          </p>
+
           {error && <p className="text-xs text-red-400">{error}</p>}
 
           <div className="pt-2 flex items-center justify-end gap-3">
@@ -332,17 +437,69 @@ export function JoinMatchModal({
             </button>
             <button
               type="submit"
-              disabled={submitting}
-              className="px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-60 text-white"
+              className="px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white"
             >
-              {submitting
-                ? 'Joining...'
-                : `Confirm & Pay ${
-                    tournament.entryFee === 0 ? 'Free' : `₹${formatCoins(tournament.entryFee)}`
-                  }`}
+              OK — Pick Team &amp; Slot
             </button>
           </div>
         </form>
+      ) : (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-3.5 py-2 rounded-lg bg-[#181C24] border border-white/[0.08]">
+            <span className="text-slate-300">
+              Player: <strong className="text-white">{ffIgn.trim()}</strong>{' '}
+              <span className="font-mono-num text-slate-400">(UID: {ffUid.trim()})</span>
+            </span>
+            <span className="font-semibold text-[#FB923C]">{chosenLabel}</span>
+          </div>
+
+          <TeamLobbyBoard
+            tournament={tournament}
+            slots={lobbySlots}
+            selectedSlot={selectedSlot}
+            onSelectSlot={(num) => setSelectedSlot((prev) => (prev === num ? null : num))}
+          />
+
+          <p className="text-[11px] text-slate-400">
+            Tap any <strong className="text-slate-200">Open / Empty Slot</strong> above to choose
+            your exact seat, or leave unselected to auto-assign the next available slot.
+          </p>
+
+          {error && <p className="text-xs text-red-400">{error}</p>}
+
+          <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08]">
+            <button
+              type="button"
+              onClick={() => setStep('details')}
+              disabled={submitting}
+              className="px-4 py-2 text-xs font-semibold rounded-lg border border-white/12 text-slate-200 hover:bg-white/[0.05]"
+            >
+              Back
+            </button>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={submitting}
+                className="px-4 py-2 text-xs font-semibold rounded-lg border border-white/12 text-slate-200 hover:bg-white/[0.05]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={submitting || isFull}
+                onClick={() => void handleConfirmJoin()}
+                className="px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-60 text-white"
+              >
+                {submitting
+                  ? 'Locking Seat...'
+                  : `Confirm & Pay ${
+                      tournament.entryFee === 0 ? 'Free' : `₹${formatCoins(tournament.entryFee)}`
+                    }`}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </ModalFrame>
   );

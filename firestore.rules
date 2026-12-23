@@ -174,7 +174,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'tournamentId', 'userId', 'playerName', 'ffUid', 'ffIgn',
-          'slotNumber', 'entryPaid', 'kills', 'rank', 'rankPrize',
+          'slotNumber', 'team', 'teamSlotNumber', 'entryPaid', 'kills', 'rank', 'rankPrize',
           'totalPrize', 'payoutStatus', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.tournamentId) &&
@@ -184,6 +184,8 @@ service cloud.firestore {
         data.ffUid.matches('^[0-9]+$') &&
         isValidString(data.ffIgn, 2, 40) &&
         isPosNumber(data.slotNumber, 1, 100) &&
+        (!('team' in data) || data.team in ['A', 'B', 'BR']) &&
+        (!('teamSlotNumber' in data) || isPosNumber(data.teamSlotNumber, 1, 100)) &&
         isNonNegNumber(data.entryPaid, 100000) &&
         isNonNegNumber(data.kills, 100) &&
         isNonNegNumber(data.rank, 100) &&
@@ -192,6 +194,29 @@ service cloud.firestore {
         data.payoutStatus in ['pending', 'paid', 'no_prize', 'refunded'] &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidLobbySlot(data) {
+      return data.keys().hasAll([
+          'tournamentId', 'slotNumber', 'team', 'teamSlotNumber',
+          'ffIgn', 'ffUid', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tournamentId', 'slotNumber', 'team', 'teamSlotNumber',
+          'ffIgn', 'ffUid', 'createdAt'
+        ]) &&
+        isValidId(data.tournamentId) &&
+        data.slotNumber is int &&
+        data.slotNumber >= 1 &&
+        data.slotNumber <= 100 &&
+        data.team in ['A', 'B', 'BR'] &&
+        data.teamSlotNumber is int &&
+        data.teamSlotNumber >= 1 &&
+        data.teamSlotNumber <= 100 &&
+        isValidString(data.ffIgn, 2, 40) &&
+        isValidString(data.ffUid, 5, 20) &&
+        data.ffUid.matches('^[0-9]+$') &&
+        data.createdAt is timestamp;
     }
 
     function isValidLeaderboardEntry(data) {
@@ -510,8 +535,13 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.status == 'upcoming' &&
           incoming().entryPaid == get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.entryFee &&
-          incoming().slotNumber == get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.filledSlots + 1 &&
-          getAfter(/databases/$(database)/documents/tournaments/$(tournamentId)).data.filledSlots == incoming().slotNumber &&
+          incoming().slotNumber is int &&
+          incoming().slotNumber >= 1 &&
+          incoming().slotNumber <= get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.totalSlots &&
+          !exists(/databases/$(database)/documents/tournaments/$(tournamentId)/lobbySlots/$(string(incoming().slotNumber))) &&
+          existsAfter(/databases/$(database)/documents/tournaments/$(tournamentId)/lobbySlots/$(string(incoming().slotNumber))) &&
+          getAfter(/databases/$(database)/documents/tournaments/$(tournamentId)).data.filledSlots ==
+            get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.filledSlots + 1 &&
           (
             incoming().entryPaid == 0 ||
             getAfter(/databases/$(database)/documents/users/$(userId)).data.walletBalance ==
@@ -526,6 +556,34 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time;
         allow delete: if false;
+      }
+
+      match /lobbySlots/{slotId} {
+        allow get: if isValidId(tournamentId) && isValidId(slotId);
+        allow list: if isValidId(tournamentId);
+        allow create: if isValidId(tournamentId) &&
+          isValidId(slotId) &&
+          isSignedIn() &&
+          isValidLobbySlot(incoming()) &&
+          incoming().tournamentId == tournamentId &&
+          slotId == string(incoming().slotNumber) &&
+          incoming().createdAt == request.time && (
+            isAdmin() || (
+              get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.status == 'upcoming' &&
+              incoming().slotNumber <= get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.totalSlots &&
+              existsAfter(/databases/$(database)/documents/tournaments/$(tournamentId)/registrations/$(request.auth.uid)) &&
+              getAfter(/databases/$(database)/documents/tournaments/$(tournamentId)/registrations/$(request.auth.uid)).data.slotNumber == incoming().slotNumber &&
+              getAfter(/databases/$(database)/documents/tournaments/$(tournamentId)/registrations/$(request.auth.uid)).data.ffUid == incoming().ffUid &&
+              getAfter(/databases/$(database)/documents/tournaments/$(tournamentId)/registrations/$(request.auth.uid)).data.ffIgn == incoming().ffIgn
+            )
+          );
+        allow update: if isValidId(tournamentId) &&
+          isValidId(slotId) &&
+          isAdmin() &&
+          isValidLobbySlot(incoming()) &&
+          incoming().tournamentId == tournamentId &&
+          slotId == string(incoming().slotNumber);
+        allow delete: if isValidId(tournamentId) && isValidId(slotId) && isAdmin();
       }
 
       match /leaderboard/{entryId} {

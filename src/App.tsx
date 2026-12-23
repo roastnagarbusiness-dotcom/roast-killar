@@ -887,9 +887,9 @@ function ArenaShell() {
           profile={profile}
           onClose={() => setJoinTarget(null)}
           onOpenDeposit={handleOpenDeposit}
-          onJoined={(slotNumber) => {
+          onJoined={(slotNumber, label) => {
             setJoinTarget(null);
-            notify(`Joined match! Your reserved slot is #${slotNumber}.`);
+            notify(`Joined match! Your seat is ${label || `Slot #${slotNumber}`}.`);
             setWalletRefreshSignal((n) => n + 1);
             void refreshTournaments();
             try {

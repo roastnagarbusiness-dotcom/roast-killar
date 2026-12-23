@@ -144,6 +144,8 @@
         "ffUid": { "type": "string", "minLength": 5, "maxLength": 20, "pattern": "^[0-9]+$" },
         "ffIgn": { "type": "string", "minLength": 2, "maxLength": 40 },
         "slotNumber": { "type": "number" },
+        "team": { "type": "string", "enum": ["A", "B", "BR"] },
+        "teamSlotNumber": { "type": "number" },
         "entryPaid": { "type": "number" },
         "kills": { "type": "number" },
         "rank": { "type": "number" },
@@ -169,6 +171,21 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "LobbySlot": {
+      "title": "LobbySlot",
+      "description": "Public, PII-minimal match lobby slot showing occupied Team A/B or BR slot with Free Fire Nickname and UID.",
+      "type": "object",
+      "properties": {
+        "tournamentId": { "type": "string", "maxLength": 128 },
+        "slotNumber": { "type": "number" },
+        "team": { "type": "string", "enum": ["A", "B", "BR"] },
+        "teamSlotNumber": { "type": "number" },
+        "ffIgn": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "ffUid": { "type": "string", "minLength": 5, "maxLength": 20, "pattern": "^[0-9]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tournamentId", "slotNumber", "team", "teamSlotNumber", "ffIgn", "ffUid", "createdAt"]
     },
     "LeaderboardEntry": {
       "title": "LeaderboardEntry",
@@ -302,6 +319,10 @@
     "/tournaments/{tournamentId}/registrations/{userId}": {
       "schema": { "$ref": "#/entities/Registration" },
       "description": "Player tournament registrations (owner or admin read)."
+    },
+    "/tournaments/{tournamentId}/lobbySlots/{slotId}": {
+      "schema": { "$ref": "#/entities/LobbySlot" },
+      "description": "Public live Team A vs Team B / BR lobby slots (contains only ffIgn, ffUid, team, and slotNumber)."
     },
     "/tournaments/{tournamentId}/leaderboard/{entryId}": {
       "schema": { "$ref": "#/entities/LeaderboardEntry" },

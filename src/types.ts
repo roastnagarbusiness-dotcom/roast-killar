@@ -89,6 +89,8 @@ export interface RoomCredentials {
   updatedAt: Timestamp;
 }
 
+export type TeamSide = 'A' | 'B' | 'BR';
+
 export interface Registration {
   tournamentId: string;
   userId: string;
@@ -96,6 +98,8 @@ export interface Registration {
   ffUid: string;
   ffIgn: string;
   slotNumber: number;
+  team?: TeamSide;
+  teamSlotNumber?: number;
   entryPaid: number;
   kills: number;
   rank: number;
@@ -104,6 +108,17 @@ export interface Registration {
   payoutStatus: PayoutStatus;
   createdAt: Timestamp;
   updatedAt: Timestamp;
+}
+
+export interface LobbySlot {
+  id: string;
+  tournamentId: string;
+  slotNumber: number;
+  team: TeamSide;
+  teamSlotNumber: number;
+  ffIgn: string;
+  ffUid: string;
+  createdAt: Timestamp | null;
 }
 
 export interface LeaderboardEntry {
@@ -321,6 +336,40 @@ export function getModeConfig(mode: TournamentMode): BattlegroundModeConfig | un
 
 export function getModeDisplayLabel(mode: TournamentMode): string {
   return getModeConfig(mode)?.label ?? mode;
+}
+
+export function isTeamVersusMode(mode: TournamentMode, totalSlots: number): boolean {
+  if (mode === 'Bermuda Full Map' || totalSlots > 8) return false;
+  return totalSlots >= 2 && totalSlots <= 8 && totalSlots % 2 === 0;
+}
+
+export function getSlotAssignment(
+  slotNumber: number,
+  mode: TournamentMode,
+  totalSlots: number
+): { team: TeamSide; teamSlotNumber: number; label: string } {
+  const safeSlot = Math.max(1, Math.round(slotNumber));
+  if (isTeamVersusMode(mode, totalSlots)) {
+    const teamSize = Math.floor(totalSlots / 2);
+    if (safeSlot <= teamSize) {
+      return {
+        team: 'A',
+        teamSlotNumber: safeSlot,
+        label: `Team A • Slot ${safeSlot}`,
+      };
+    }
+    const bSlot = safeSlot - teamSize;
+    return {
+      team: 'B',
+      teamSlotNumber: bSlot,
+      label: `Team B • Slot ${bSlot}`,
+    };
+  }
+  return {
+    team: 'BR',
+    teamSlotNumber: safeSlot,
+    label: `Slot #${safeSlot}`,
+  };
 }
 
 export const DEFAULT_MATCH_RULES = `1. No hacks, scripts, config files, panels, or third-party injectors allowed.

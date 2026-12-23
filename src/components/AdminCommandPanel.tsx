@@ -27,6 +27,7 @@ import {
   DEFAULT_MATCH_RULES,
   DepositRequest,
   FIELD_LIMITS,
+  LobbySlot,
   PaymentSettings,
   PublicStats,
   Registration,
@@ -36,6 +37,8 @@ import {
   WithdrawalRequest,
   getModeConfig,
   getModeDisplayLabel,
+  getSlotAssignment,
+  isTeamVersusMode,
 } from '../types';
 import {
   approveDepositAtomic,
@@ -62,9 +65,11 @@ import {
   subscribeAllUsers,
   subscribeAllWithdrawals,
   subscribeTournamentRegistrations,
+  syncMissingLobbySlots,
   syncPublicRegisteredUsers,
   updateTournamentStatus,
 } from '../lib/db';
+import { TeamLobbyBoard } from './TeamLobbyBoard';
 import { extractFriendlyError } from '../lib/firebase';
 import {
   copyToClipboard,
@@ -235,6 +240,8 @@ export function AdminCommandPanel({
   const [regsByTid, setRegsByTid] = useState<Record<string, Registration[]>>({});
   const [joinedSearch, setJoinedSearch] = useState('');
   const [joinedModeFilter, setJoinedModeFilter] = useState<string>('ALL');
+  const [selectedLobbyTid, setSelectedLobbyTid] = useState<string>('');
+  const [syncingLobby, setSyncingLobby] = useState(false);
   const [refundingKey, setRefundingKey] = useState<string | null>(null);
 
   /* ── Send Coins to Winner State ── */
@@ -1967,8 +1974,154 @@ export function AdminCommandPanel({
           );
         });
 
+        const activeLobbyTournament =
+          tournaments.find((t) => t.id === selectedLobbyTid) ||
+          tournaments.find((t) => t.status === 'upcoming' || t.status === 'live') ||
+          tournaments[0] ||
+          null;
+
+        const lobbySlotsFromRegs: LobbySlot[] = activeLobbyTournament
+          ? (regsByTid[activeLobbyTournament.id] || [])
+              .filter((r) => r.payoutStatus !== 'refunded')
+              .map((r) => {
+                const assign = getSlotAssignment(
+                  r.slotNumber,
+                  activeLobbyTournament.mode,
+                  activeLobbyTournament.totalSlots
+                );
+                return {
+                  id: String(r.slotNumber),
+                  tournamentId: activeLobbyTournament.id,
+                  slotNumber: r.slotNumber,
+                  team: r.team || assign.team,
+                  teamSlotNumber: r.teamSlotNumber || assign.teamSlotNumber,
+                  ffIgn: r.ffIgn,
+                  ffUid: r.ffUid,
+                  createdAt: r.createdAt || null,
+                };
+              })
+          : [];
+
+        const handleCopyRoster = async () => {
+          if (!activeLobbyTournament) return;
+          const isTeam = isTeamVersusMode(
+            activeLobbyTournament.mode,
+            activeLobbyTournament.totalSlots
+          );
+          let text = `${activeLobbyTournament.title} (${getModeDisplayLabel(
+            activeLobbyTournament.mode
+          )})\n`;
+          if (isTeam) {
+            const teamA = lobbySlotsFromRegs
+              .filter((s) => s.team === 'A')
+              .sort((a, b) => a.teamSlotNumber - b.teamSlotNumber);
+            const teamB = lobbySlotsFromRegs
+              .filter((s) => s.team === 'B')
+              .sort((a, b) => a.teamSlotNumber - b.teamSlotNumber);
+            text += `\nTEAM A:\n${
+              teamA.length > 0
+                ? teamA.map((s) => `  Slot ${s.teamSlotNumber}: ${s.ffIgn} (UID: ${s.ffUid})`).join('\n')
+                : '  (No players yet)'
+            }\n\nTEAM B:\n${
+              teamB.length > 0
+                ? teamB.map((s) => `  Slot ${s.teamSlotNumber}: ${s.ffIgn} (UID: ${s.ffUid})`).join('\n')
+                : '  (No players yet)'
+            }`;
+          } else {
+            const sorted = [...lobbySlotsFromRegs].sort((a, b) => a.slotNumber - b.slotNumber);
+            text += `\nSLOTS:\n${
+              sorted.length > 0
+                ? sorted.map((s) => `  #${s.slotNumber}: ${s.ffIgn} (UID: ${s.ffUid})`).join('\n')
+                : '  (No players yet)'
+            }`;
+          }
+          await handleCopy(text, `roster_${activeLobbyTournament.id}`);
+        };
+
+        const handleSyncPublicLobby = async () => {
+          if (!activeLobbyTournament) return;
+          setSyncingLobby(true);
+          try {
+            const synced = await syncMissingLobbySlots(
+              activeLobbyTournament,
+              regsByTid[activeLobbyTournament.id] || []
+            );
+            showToast(
+              'ok',
+              synced > 0
+                ? `Synced ${synced} legacy slot${synced === 1 ? '' : 's'} to the public lobby.`
+                : 'Public Team A / Team B lobby is already up to date.'
+            );
+          } catch (err) {
+            showToast('err', extractFriendlyError(err, 'Could not sync lobby slots.'));
+          } finally {
+            setSyncingLobby(false);
+          }
+        };
+
         return (
-          <div className="bg-[#12151B] border border-white/[0.08] rounded-xl overflow-hidden">
+          <div className="space-y-5">
+            {/* Team A vs Team B Live Room Lobby for Admin Custom Room Setup */}
+            {activeLobbyTournament && (
+              <div className="bg-[#12151B] border border-white/[0.08] rounded-xl p-5 space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-2xl font-bold text-white flex items-center gap-2">
+                      <Users className="w-5 h-5 text-sky-400" />
+                      Team A vs Team B Room Lobby
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Use this exact team &amp; slot layout when creating the Free Fire Custom Room.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label="Select match lobby"
+                      value={activeLobbyTournament.id}
+                      onChange={(e) => setSelectedLobbyTid(e.target.value)}
+                      className="px-3 py-2 text-xs rounded-lg bg-[#0A0C0F] border border-white/12 text-slate-200 max-w-[260px] focus:border-[#F97316]"
+                    >
+                      {tournaments.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.title} ({t.filledSlots}/{t.totalSlots})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyRoster()}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white"
+                    >
+                      {copiedKey === `roster_${activeLobbyTournament.id}` ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      {copiedKey === `roster_${activeLobbyTournament.id}`
+                        ? 'Copied Roster!'
+                        : 'Copy Room Roster'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={syncingLobby}
+                      onClick={() => void handleSyncPublicLobby()}
+                      className="px-3 py-2 text-xs font-semibold rounded-lg border border-white/12 text-slate-300 hover:bg-white/[0.05] disabled:opacity-50"
+                      title="Backfill older player registrations into public lobby slots"
+                    >
+                      {syncingLobby ? 'Syncing...' : 'Sync Legacy Slots'}
+                    </button>
+                  </div>
+                </div>
+
+                <TeamLobbyBoard
+                  tournament={activeLobbyTournament}
+                  slots={lobbySlotsFromRegs}
+                  adminMode
+                />
+              </div>
+            )}
+
+            <div className="bg-[#12151B] border border-white/[0.08] rounded-xl overflow-hidden">
             <div className="px-5 py-4 border-b border-white/[0.08] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-2xl font-bold text-white flex items-center gap-2">
@@ -1976,8 +2129,8 @@ export function AdminCommandPanel({
                   Joined Players ({activeJoinedCount} Active)
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Live feed showing every player&apos;s Game UID, In-Game Name, and chosen mode as
-                  soon as they join.
+                  Live feed showing every player&apos;s Game UID, In-Game Name, team slot, and
+                  chosen mode as soon as they join.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
@@ -2021,7 +2174,7 @@ export function AdminCommandPanel({
                       <th className="py-3 px-5 font-medium">In-Game Name</th>
                       <th className="py-3 px-3 font-medium">Game UID</th>
                       <th className="py-3 px-3 font-medium">Chosen Mode</th>
-                      <th className="py-3 px-3 font-medium">Match / Slot</th>
+                      <th className="py-3 px-3 font-medium">Match / Team Slot</th>
                       <th className="py-3 px-3 font-medium text-right">Entry</th>
                       <th className="py-3 px-3 font-medium">Joined</th>
                       <th className="py-3 px-5 font-medium text-right">Action</th>
@@ -2032,6 +2185,18 @@ export function AdminCommandPanel({
                       const rowKey = `${tournament.id}_${reg.userId}`;
                       const isRefunded = reg.payoutStatus === 'refunded';
                       const isPaid = reg.payoutStatus === 'paid';
+                      const assign = getSlotAssignment(
+                        reg.slotNumber,
+                        tournament.mode,
+                        tournament.totalSlots
+                      );
+                      const teamSide = reg.team || assign.team;
+                      const teamBadgeClass =
+                        teamSide === 'A'
+                          ? 'text-sky-300'
+                          : teamSide === 'B'
+                          ? 'text-[#FB923C]'
+                          : 'text-slate-400';
                       return (
                         <tr key={rowKey} className="hover:bg-white/[0.02]">
                           <td className="py-3.5 px-5 min-w-[160px]">
@@ -2065,8 +2230,8 @@ export function AdminCommandPanel({
                             <p className="text-xs text-slate-200 truncate max-w-[220px]">
                               {tournament.title}
                             </p>
-                            <p className="text-[11px] font-mono-num text-slate-500">
-                              Slot #{reg.slotNumber} / {tournament.totalSlots}
+                            <p className={`text-[11px] font-mono-num font-semibold ${teamBadgeClass}`}>
+                              {assign.label} ({reg.slotNumber}/{tournament.totalSlots})
                             </p>
                           </td>
                           <td className="py-3.5 px-3 text-right font-mono-num text-xs text-slate-200 whitespace-nowrap">
@@ -2099,6 +2264,7 @@ export function AdminCommandPanel({
                 </table>
               </div>
             )}
+            </div>
           </div>
         );
       })()}

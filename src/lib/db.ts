@@ -25,6 +25,7 @@ import {
   DepositRequest,
   FIELD_LIMITS,
   LeaderboardEntry,
+  LobbySlot,
   MediaAsset,
   MediaPurpose,
   PaymentSettings,
@@ -33,12 +34,14 @@ import {
   REGEX_PATTERNS,
   Registration,
   RoomCredentials,
+  TeamSide,
   Tournament,
   TournamentMode,
   TournamentStatus,
   UserProfile,
   WalletTransaction,
   WithdrawalRequest,
+  getSlotAssignment,
 } from '../types';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { makeSafeId } from './formatters';
@@ -458,12 +461,73 @@ export async function fetchTournamentLeaderboard(tournamentId: string): Promise<
   }
 }
 
+export function subscribeLobbySlots(
+  tournamentId: string,
+  onData: (slots: LobbySlot[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'tournaments', tournamentId, 'lobbySlots'),
+    orderBy('slotNumber', 'asc'),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<LobbySlot, 'id'>) })));
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function syncMissingLobbySlots(
+  tournament: Tournament,
+  registrations: Registration[]
+): Promise<number> {
+  const activeRegs = registrations.filter((r) => r.payoutStatus !== 'refunded');
+  if (activeRegs.length === 0) return 0;
+
+  const existingSnap = await getDocs(
+    query(collection(db, 'tournaments', tournament.id, 'lobbySlots'), limit(100))
+  );
+  const taken = new Set<number>(
+    existingSnap.docs.map((d) => Number((d.data() as Partial<LobbySlot>).slotNumber || d.id))
+  );
+
+  let synced = 0;
+  const batch = writeBatch(db);
+  for (const reg of activeRegs) {
+    const slotNum = Math.round(Number(reg.slotNumber) || 0);
+    if (slotNum < 1 || slotNum > tournament.totalSlots || taken.has(slotNum)) continue;
+    const assign = getSlotAssignment(slotNum, tournament.mode, tournament.totalSlots);
+    batch.set(doc(db, 'tournaments', tournament.id, 'lobbySlots', String(slotNum)), {
+      tournamentId: tournament.id,
+      slotNumber: slotNum,
+      team: reg.team || assign.team,
+      teamSlotNumber: reg.teamSlotNumber || assign.teamSlotNumber,
+      ffIgn: reg.ffIgn.slice(0, FIELD_LIMITS.FF_IGN_MAX),
+      ffUid: reg.ffUid.slice(0, FIELD_LIMITS.FF_UID_MAX),
+      createdAt: reg.createdAt || serverTimestamp(),
+    });
+    taken.add(slotNum);
+    synced += 1;
+  }
+
+  if (synced > 0) {
+    await batch.commit();
+  }
+  return synced;
+}
+
 export async function joinTournamentAtomic(
   userProfile: UserProfile,
   tournamentId: string,
   ffUid: string,
-  ffIgn: string
-): Promise<{ slotNumber: number }> {
+  ffIgn: string,
+  preferredSlotNumber?: number | null
+): Promise<{ slotNumber: number; team: TeamSide; teamSlotNumber: number; label: string }> {
   const cleanUid = ffUid.trim();
   const cleanIgn = ffIgn.trim();
   if (!REGEX_PATTERNS.FF_UID.test(cleanUid) || cleanUid.length < FIELD_LIMITS.FF_UID_MIN) {
@@ -473,18 +537,53 @@ export async function joinTournamentAtomic(
     throw new Error('Enter your In-Game Name (at least 2 characters).');
   }
 
+  // If no preferred slot was explicitly chosen, read taken lobby slots first to pick the next open seat
+  let candidateSlot =
+    typeof preferredSlotNumber === 'number' && Number.isInteger(preferredSlotNumber) && preferredSlotNumber >= 1
+      ? preferredSlotNumber
+      : 0;
+
+  if (candidateSlot === 0) {
+    const takenSnap = await getDocs(
+      query(collection(db, 'tournaments', tournamentId, 'lobbySlots'), limit(100))
+    );
+    const takenSet = new Set<number>(
+      takenSnap.docs.map((d) => Number((d.data() as Partial<LobbySlot>).slotNumber || d.id))
+    );
+    const tSnapPre = await getDoc(doc(db, 'tournaments', tournamentId));
+    if (!tSnapPre.exists()) throw new Error('This tournament no longer exists.');
+    const tPre = tSnapPre.data() as Omit<Tournament, 'id'>;
+    if (tPre.status !== 'upcoming') {
+      throw new Error('Registration is closed for this tournament.');
+    }
+    if (tPre.filledSlots >= tPre.totalSlots) {
+      throw new Error('All slots for this match are full.');
+    }
+    for (let s = 1; s <= tPre.totalSlots; s += 1) {
+      if (!takenSet.has(s)) {
+        candidateSlot = s;
+        break;
+      }
+    }
+    if (candidateSlot === 0) {
+      throw new Error('All slots for this match are full.');
+    }
+  }
+
   const txId = makeSafeId('join');
   const tRef = doc(db, 'tournaments', tournamentId);
   const uRef = doc(db, 'users', userProfile.uid);
   const regRef = doc(db, 'tournaments', tournamentId, 'registrations', userProfile.uid);
+  const slotRef = doc(db, 'tournaments', tournamentId, 'lobbySlots', String(candidateSlot));
   const ledgerRef = doc(db, 'walletTransactions', txId);
 
   try {
     return await runTransaction(db, async (tx) => {
-      const [tSnap, uSnap, regSnap] = await Promise.all([
+      const [tSnap, uSnap, regSnap, slotSnap] = await Promise.all([
         tx.get(tRef),
         tx.get(uRef),
         tx.get(regRef),
+        tx.get(slotRef),
       ]);
 
       if (!tSnap.exists()) throw new Error('This tournament no longer exists.');
@@ -500,18 +599,25 @@ export async function joinTournamentAtomic(
       if (tData.filledSlots >= tData.totalSlots) {
         throw new Error('All slots for this match are full.');
       }
+      if (candidateSlot < 1 || candidateSlot > tData.totalSlots) {
+        throw new Error('Invalid slot selected. Please pick an open slot.');
+      }
+      if (slotSnap.exists()) {
+        throw new Error('That slot was just taken! Please pick another open slot.');
+      }
       if (uData.walletBalance < tData.entryFee) {
         throw new Error('Insufficient coins in your wallet. Please add coins first.');
       }
 
-      const nextSlot = tData.filledSlots + 1;
+      const assignment = getSlotAssignment(candidateSlot, tData.mode, tData.totalSlots);
+      const nextFilled = tData.filledSlots + 1;
 
       tx.set(ledgerRef, {
         userId: userProfile.uid,
         type: 'entry_fee',
         amount: tData.entryFee,
         direction: 'debit',
-        label: `Match Entry: ${tData.title}`.slice(0, 140),
+        label: `Match Entry: ${tData.title} (${assignment.label})`.slice(0, 140),
         tournamentId,
         refId: tournamentId,
         createdAt: serverTimestamp(),
@@ -523,7 +629,9 @@ export async function joinTournamentAtomic(
         playerName: uData.displayName.slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX),
         ffUid: cleanUid.slice(0, FIELD_LIMITS.FF_UID_MAX),
         ffIgn: cleanIgn.slice(0, FIELD_LIMITS.FF_IGN_MAX),
-        slotNumber: nextSlot,
+        slotNumber: candidateSlot,
+        team: assignment.team,
+        teamSlotNumber: assignment.teamSlotNumber,
         entryPaid: tData.entryFee,
         kills: 0,
         rank: 0,
@@ -534,8 +642,18 @@ export async function joinTournamentAtomic(
         updatedAt: serverTimestamp(),
       });
 
+      tx.set(slotRef, {
+        tournamentId,
+        slotNumber: candidateSlot,
+        team: assignment.team,
+        teamSlotNumber: assignment.teamSlotNumber,
+        ffIgn: cleanIgn.slice(0, FIELD_LIMITS.FF_IGN_MAX),
+        ffUid: cleanUid.slice(0, FIELD_LIMITS.FF_UID_MAX),
+        createdAt: serverTimestamp(),
+      });
+
       tx.update(tRef, {
-        filledSlots: nextSlot,
+        filledSlots: nextFilled,
         updatedAt: serverTimestamp(),
       });
 
@@ -546,7 +664,12 @@ export async function joinTournamentAtomic(
         updatedAt: serverTimestamp(),
       });
 
-      return { slotNumber: nextSlot };
+      return {
+        slotNumber: candidateSlot,
+        team: assignment.team,
+        teamSlotNumber: assignment.teamSlotNumber,
+        label: assignment.label,
+      };
     });
   } catch (err) {
     if (
@@ -555,6 +678,8 @@ export async function joinTournamentAtomic(
         err.message.includes('already joined') ||
         err.message.includes('full') ||
         err.message.includes('closed') ||
+        err.message.includes('just taken') ||
+        err.message.includes('Invalid slot') ||
         err.message.includes('no longer exists'))
     ) {
       throw err;
@@ -1373,16 +1498,24 @@ export async function refundPlayerEntryAtomic(
 ): Promise<void> {
   const tRef = doc(db, 'tournaments', tournament.id);
   const regRef = doc(db, 'tournaments', tournament.id, 'registrations', registration.userId);
+  const slotRef = doc(
+    db,
+    'tournaments',
+    tournament.id,
+    'lobbySlots',
+    String(Math.round(Number(registration.slotNumber) || 0))
+  );
   const uRef = doc(db, 'users', registration.userId);
   const txId = makeSafeId('mrfnd');
   const txRef = doc(db, 'walletTransactions', txId);
 
   try {
     await runTransaction(db, async (tx) => {
-      const [tSnap, regSnap, uSnap] = await Promise.all([
+      const [tSnap, regSnap, uSnap, slotSnap] = await Promise.all([
         tx.get(tRef),
         tx.get(regRef),
         tx.get(uRef),
+        tx.get(slotRef),
       ]);
       if (!regSnap.exists()) throw new Error('Player registration not found.');
       const regData = regSnap.data() as Registration;
@@ -1398,6 +1531,10 @@ export async function refundPlayerEntryAtomic(
         payoutStatus: 'refunded',
         updatedAt: serverTimestamp(),
       });
+
+      if (slotSnap.exists()) {
+        tx.delete(slotRef);
+      }
 
       if (tSnap.exists()) {
         const tData = tSnap.data() as Omit<Tournament, 'id'>;

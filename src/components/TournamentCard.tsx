@@ -1,4 +1,4 @@
-import { KeyRound, Trophy } from 'lucide-react';
+import { KeyRound, Trophy, Users } from 'lucide-react';
 import { Tournament, getModeDisplayLabel } from '../types';
 import { formatCoins, formatMatchDate, formatMatchTime } from '../lib/formatters';
 import { ArenaImage } from './ArenaImage';
@@ -63,6 +63,11 @@ export function TournamentCard({
           className="absolute inset-0 bg-gradient-to-t from-[#12151B] via-[#12151B]/25 to-transparent"
           aria-hidden="true"
         />
+        {isFull && !isCompleted && (
+          <div className="absolute top-3 right-3 px-2.5 py-1 rounded-md bg-red-600 text-white text-[10px] font-extrabold tracking-wider uppercase shadow-lg">
+            MATCH / TEAM FULL
+          </div>
+        )}
         <div className="absolute bottom-3 left-4 right-4 flex items-center justify-between gap-2 text-xs font-medium">
           <span className="text-slate-200 truncate">
             {tournament.mapName}
@@ -112,24 +117,37 @@ export function TournamentCard({
         </div>
 
         {/* Slots hairline progress */}
-        <div className="mt-4">
-          <div className="flex items-center justify-between text-xs tabular-nums mb-1.5">
-            <span className="text-slate-400">
-              {tournament.filledSlots}/{tournament.totalSlots} filled
+        <button
+          type="button"
+          onClick={() => onViewRules(tournament)}
+          className="mt-4 w-full text-left group/slots"
+          title="Open live Team A vs Team B lobby"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs tabular-nums mb-1.5">
+            <span className="text-slate-200 font-medium group-hover/slots:text-[#FB923C] transition-colors">
+              {tournament.filledSlots}/{tournament.totalSlots} Players Joined
             </span>
-            <span className={slotsLeft <= 5 && slotsLeft > 0 ? 'text-amber-400 font-medium' : 'text-slate-300'}>
-              {isFull ? 'Full' : `${slotsLeft} slots left`}
+            <span
+              className={
+                isFull
+                  ? 'text-red-400 font-bold'
+                  : slotsLeft <= 5
+                  ? 'text-amber-400 font-semibold'
+                  : 'text-slate-300'
+              }
+            >
+              {isFull ? '0 Slots Left' : `${slotsLeft} ${slotsLeft === 1 ? 'Slot' : 'Slots'} Left`}
             </span>
           </div>
           <div className="h-1.5 w-full rounded-full bg-white/[0.07] overflow-hidden">
             <div
-              className={`h-full transition-transform duration-300 ${
-                isFull ? 'bg-red-500/80' : 'bg-[#F97316]'
+              className={`h-full transition-all duration-300 ${
+                isFull ? 'bg-red-500' : 'bg-[#F97316]'
               }`}
               style={{ width: `${fillPct}%` }}
             />
           </div>
-        </div>
+        </button>
 
         {/* Completed winner note */}
         {isCompleted && tournament.winnerIgn && (
@@ -144,9 +162,10 @@ export function TournamentCard({
           <button
             type="button"
             onClick={() => onViewRules(tournament)}
-            className="flex-1 py-2.5 px-3 text-xs font-semibold rounded-lg border border-white/12 text-slate-200 hover:bg-white/[0.05] hover:text-white transition-colors whitespace-nowrap"
+            className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-semibold rounded-lg border border-white/12 text-slate-200 hover:bg-white/[0.05] hover:text-white transition-colors whitespace-nowrap"
           >
-            View Rules
+            <Users className="w-3.5 h-3.5 text-[#FB923C]" />
+            Lobby &amp; Rules
           </button>
 
           {isCompleted ? (
@@ -172,9 +191,13 @@ export function TournamentCard({
               type="button"
               onClick={() => onJoinMatch(tournament)}
               disabled={isFull || tournament.status !== 'upcoming'}
-              className="flex-1 py-2.5 px-3 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] disabled:bg-white/[0.06] disabled:text-slate-500 disabled:cursor-not-allowed text-white transition-colors whitespace-nowrap"
+              className={`flex-1 py-2.5 px-3 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                isFull
+                  ? 'bg-red-600/20 border border-red-500/45 text-red-300 cursor-not-allowed'
+                  : 'bg-[#F97316] hover:bg-[#EA580C] disabled:bg-white/[0.06] disabled:text-slate-500 disabled:cursor-not-allowed text-white'
+              }`}
             >
-              {isFull ? 'Full' : tournament.status === 'live' ? 'In Progress' : 'Join Match'}
+              {isFull ? 'MATCH FULL' : tournament.status === 'live' ? 'In Progress' : 'Join Match'}
             </button>
           )}
         </div>
