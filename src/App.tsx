@@ -598,8 +598,8 @@ function ArenaShell() {
                     <p className="font-mono-num text-xs text-[#FB923C]">01</p>
                     <h3 className="font-display text-2xl font-bold text-white">Add Coins via UPI</h3>
                     <p className="text-sm text-slate-400 leading-relaxed">
-                      Scan the QR code or tap PhonePe, Google Pay, or FamPay inside your Wallet to
-                      pay directly, then tap I Have Paid to receive coins once Admin accepts.
+                      Scan the QR code or tap PhonePe, Google Pay, or FamPay to pay directly,
+                      upload your payment screenshot, and tap Submit Deposit for instant approval.
                     </p>
                   </div>
                   <div className="space-y-2 border-t border-white/[0.1] pt-5">

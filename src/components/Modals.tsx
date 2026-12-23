@@ -1,4 +1,4 @@
-import { FormEvent, ReactNode, useEffect, useState } from 'react';
+import { ChangeEvent, FormEvent, ReactNode, useEffect, useState } from 'react';
 import {
   Check,
   Clock,
@@ -6,6 +6,7 @@ import {
   KeyRound,
   Lock,
   Trophy,
+  Upload,
   Wallet,
   X,
 } from 'lucide-react';
@@ -41,6 +42,7 @@ import {
   getRoomUnlockTimeMs,
   isRoomWindowOpen,
 } from '../lib/formatters';
+import { CompressedImage, compressImageFile } from '../lib/imageUtils';
 import { ArenaImage } from './ArenaImage';
 
 function ModalFrame({
@@ -578,6 +580,8 @@ export function DepositModal({
 
   const [amount, setAmount] = useState('40');
   const [selectedApp, setSelectedApp] = useState<DepositAppOption>('FamPay');
+  const [screenshot, setScreenshot] = useState<CompressedImage | null>(null);
+  const [compressing, setCompressing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -646,6 +650,27 @@ export function DepositModal({
     }
   }
 
+  async function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setError('');
+    setCompressing(true);
+    try {
+      const compressed = await compressImageFile(file, {
+        maxWidth: 720,
+        maxHeight: 1100,
+        quality: 0.68,
+        maxDataUrlLength: 260000,
+      });
+      setScreenshot(compressed);
+    } catch (err) {
+      setError(extractFriendlyError(err, 'Could not process screenshot.'));
+    } finally {
+      setCompressing(false);
+    }
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
@@ -658,12 +683,22 @@ export function DepositModal({
       setError('Please select a valid amount.');
       return;
     }
+    if (!screenshot) {
+      setError('Please upload your payment screenshot before clicking Submit Deposit.');
+      return;
+    }
     setSubmitting(true);
     try {
-      await submitDepositRequest(profile, numAmount, selectedApp);
+      await submitDepositRequest(
+        profile,
+        numAmount,
+        selectedApp,
+        screenshot.dataUrl,
+        screenshot.mimeType
+      );
       onSubmitted();
     } catch (err) {
-      setError(extractFriendlyError(err, 'Could not submit payment request.'));
+      setError(extractFriendlyError(err, 'Could not submit deposit request.'));
     } finally {
       setSubmitting(false);
     }
@@ -787,6 +822,50 @@ export function DepositModal({
             </div>
           </div>
 
+          {/* Upload Payment Screenshot */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-xs font-medium text-slate-300">
+                Upload Payment Screenshot
+              </span>
+              {screenshot && (
+                <button
+                  type="button"
+                  onClick={() => setScreenshot(null)}
+                  className="text-[11px] text-red-400 hover:underline"
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+            <label className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#0A0C0F] border border-dashed border-white/20 hover:border-[#F97316]/60 transition-colors cursor-pointer">
+              <div className="flex items-center gap-3 min-w-0">
+                <Upload className="w-4 h-4 text-[#FB923C] shrink-0" />
+                <span className="text-xs text-slate-300 truncate">
+                  {compressing
+                    ? 'Processing screenshot...'
+                    : screenshot
+                    ? `Screenshot attached (${Math.round(screenshot.sizeBytes / 1024)} KB)`
+                    : 'Tap to upload your payment screenshot'}
+                </span>
+              </div>
+              <span className="text-xs font-semibold text-[#FB923C] shrink-0">Choose</span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(e) => void handleFileChange(e)}
+                className="sr-only"
+              />
+            </label>
+            {screenshot && (
+              <img
+                src={screenshot.dataUrl}
+                alt="Payment screenshot preview"
+                className="mt-3 max-h-44 w-full rounded-lg border border-white/10 object-contain bg-[#0A0C0F]"
+              />
+            )}
+          </div>
+
           {error && <p className="text-xs text-red-400">{error}</p>}
 
           <div className="pt-2 flex items-center justify-end gap-3">
@@ -799,10 +878,10 @@ export function DepositModal({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || compressing}
               className="px-6 py-2.5 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-60 text-white"
             >
-              {submitting ? 'Sending...' : 'I Have Paid / Request Coins'}
+              {submitting ? 'Submitting...' : 'Submit Deposit'}
             </button>
           </div>
         </form>
