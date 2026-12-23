@@ -248,8 +248,8 @@ service cloud.firestore {
         (!('payerUpiId' in data) || isValidString(data.payerUpiId, 0, 100)) &&
         (!('paymentApp' in data) || isValidString(data.paymentApp, 0, 40)) &&
         isPosNumber(data.amount, 10, 50000) &&
-        isValidString(data.utr, 0, 20) &&
-        (data.utr == '' || data.utr.matches('^[0-9]{12}$')) &&
+        isValidString(data.utr, 0, 24) &&
+        (data.utr == '' || data.utr.matches('^[a-zA-Z0-9\\-_]{4,24}$')) &&
         isValidString(data.screenshotMediaId, 0, 128) &&
         data.status in ['pending', 'approved', 'rejected'] &&
         isValidString(data.adminNote, 0, 240) &&

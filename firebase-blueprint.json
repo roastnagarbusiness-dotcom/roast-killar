@@ -203,7 +203,7 @@
     },
     "DepositRequest": {
       "title": "DepositRequest",
-      "description": "Player coin deposit record (supports instant auto-approval when screenshot is attached, plus legacy pending/manual approvals and UTR/payerUpiId).",
+      "description": "Player coin deposit approval queue (supports optional UTR/Reference ID, no screenshot required, and live admin approval).",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "maxLength": 128 },
@@ -213,7 +213,7 @@
         "payerUpiId": { "type": "string", "maxLength": 100 },
         "paymentApp": { "type": "string", "maxLength": 40 },
         "amount": { "type": "number" },
-        "utr": { "type": "string", "maxLength": 20 },
+        "utr": { "type": "string", "maxLength": 24 },
         "screenshotMediaId": { "type": "string", "maxLength": 128 },
         "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
         "adminNote": { "type": "string", "maxLength": 240 },

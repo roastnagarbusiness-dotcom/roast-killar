@@ -688,39 +688,40 @@ export async function joinTournamentAtomic(
   }
 }
 
-export interface AutoDepositResult {
+export interface DepositSubmitResult {
   depositId: string;
   amount: number;
-  newBalance: number;
   paymentApp: string;
+  utr: string;
+  status: 'pending';
 }
+
+const UTR_REF_PATTERN = /^[a-zA-Z0-9\-_]{4,24}$/;
 
 export async function submitDepositRequest(
   userProfile: UserProfile,
   amount: number,
   paymentApp = 'PhonePe',
-  screenshotDataUrl?: string,
-  screenshotMimeType?: AllowedMimeType
-): Promise<AutoDepositResult> {
+  utr = ''
+): Promise<DepositSubmitResult> {
   const cleanAmount = Math.round(amount);
   const cleanApp = paymentApp.trim().slice(0, 40) || 'UPI App';
+  const cleanUtr = utr.replace(/\s+/g, '').trim();
+
   if (cleanAmount < FIELD_LIMITS.DEPOSIT_MIN || cleanAmount > FIELD_LIMITS.DEPOSIT_MAX) {
     throw new Error(
       `Deposit amount must be between ₹${FIELD_LIMITS.DEPOSIT_MIN} and ₹${FIELD_LIMITS.DEPOSIT_MAX}.`
     );
   }
-  if (!screenshotDataUrl || !screenshotMimeType) {
-    throw new Error('Please upload your payment screenshot before submitting.');
+  if (cleanUtr && !UTR_REF_PATTERN.test(cleanUtr)) {
+    throw new Error(
+      'Please enter a valid UTR / Reference ID (4–24 letters or digits), or leave it blank if you paid via QR/UPI.'
+    );
   }
 
-  const mediaId = makeSafeId('proof');
   const depositId = makeSafeId('dep');
-  const txId = makeSafeId('cr');
-
   const uRef = doc(db, 'users', userProfile.uid);
-  const mediaRef = doc(db, 'media', mediaId);
   const depRef = doc(db, 'deposits', depositId);
-  const txRef = doc(db, 'walletTransactions', txId);
 
   try {
     return await runTransaction(db, async (tx) => {
@@ -738,15 +739,6 @@ export async function submitDepositRequest(
       const safeFfUid = (uData.ffUid || userProfile.ffUid || '')
         .trim()
         .slice(0, FIELD_LIMITS.FF_UID_MAX);
-      const nextBalance = (Number(uData.walletBalance) || 0) + cleanAmount;
-
-      tx.set(mediaRef, {
-        ownerId: userProfile.uid,
-        purpose: 'deposit_screenshot',
-        mimeType: screenshotMimeType,
-        dataUrl: screenshotDataUrl.slice(0, FIELD_LIMITS.MEDIA_DATA_URL_MAX),
-        createdAt: serverTimestamp(),
-      });
 
       tx.set(depRef, {
         userId: userProfile.uid,
@@ -756,36 +748,20 @@ export async function submitDepositRequest(
         payerUpiId: '',
         paymentApp: cleanApp,
         amount: cleanAmount,
-        utr: '',
-        screenshotMediaId: mediaId,
-        status: 'approved',
-        adminNote: 'Auto-approved (Screenshot uploaded)',
+        utr: cleanUtr,
+        screenshotMediaId: '',
+        status: 'pending',
+        adminNote: '',
         createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      tx.set(txRef, {
-        userId: userProfile.uid,
-        type: 'deposit',
-        amount: cleanAmount,
-        direction: 'credit',
-        label: `Deposit Accepted · +${cleanAmount} Coins via ${cleanApp}`.slice(0, 140),
-        tournamentId: '',
-        refId: depositId,
-        createdAt: serverTimestamp(),
-      });
-
-      tx.update(uRef, {
-        walletBalance: nextBalance,
-        lastTxId: txId,
         updatedAt: serverTimestamp(),
       });
 
       return {
         depositId,
         amount: cleanAmount,
-        newBalance: nextBalance,
         paymentApp: cleanApp,
+        utr: cleanUtr,
+        status: 'pending',
       };
     });
   } catch (err) {
