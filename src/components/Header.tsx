@@ -1,4 +1,4 @@
-import { Menu, X } from 'lucide-react';
+import { Menu, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { formatCoins } from '../lib/formatters';
@@ -9,6 +9,7 @@ interface HeaderProps {
   activeView: ActiveView;
   onNavigate: (view: ActiveView) => void;
   onOpenSupport: () => void;
+  onOpenDeposit: () => void;
   pendingDepositCount?: number;
 }
 
@@ -16,6 +17,7 @@ export function Header({
   activeView,
   onNavigate,
   onOpenSupport,
+  onOpenDeposit,
   pendingDepositCount = 0,
 }: HeaderProps) {
   const { user, profile, isAdmin, signingIn, signInWithGoogle, logout } = useAuth();
@@ -89,16 +91,26 @@ export function Header({
         {/* Zone 3: Single primary action */}
         <div className="flex items-center gap-3 shrink-0">
           {user && profile ? (
-            <button
-              type="button"
-              onClick={() => handleSelect('wallet')}
-              className="hidden sm:inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-[#181C24] hover:bg-[#1F242E] border border-white/10 text-white transition-colors whitespace-nowrap shrink-0 tabular-nums"
-              title="Open Coin Wallet"
-            >
-              <span className="text-[#FB923C] font-mono-num">
-                {formatCoins(profile.walletBalance)} Coins
-              </span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={onOpenDeposit}
+                className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add Money
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelect('wallet')}
+                className="hidden sm:inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#181C24] hover:bg-[#1F242E] border border-white/10 text-white transition-colors whitespace-nowrap shrink-0 tabular-nums"
+                title="Open Coin Wallet"
+              >
+                <span className="text-[#FB923C] font-mono-num">
+                  {formatCoins(profile.walletBalance)} Coins
+                </span>
+              </button>
+            </>
           ) : (
             <button
               type="button"
@@ -165,25 +177,38 @@ export function Header({
           </button>
           <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-3">
             {user && profile ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => handleSelect('wallet')}
-                  className="text-sm font-mono-num text-[#FB923C] font-semibold"
-                >
-                  {formatCoins(profile.walletBalance)} Coins
-                </button>
+              <div className="w-full space-y-2.5">
                 <button
                   type="button"
                   onClick={() => {
                     setMobileOpen(false);
-                    void logout();
+                    onOpenDeposit();
                   }}
-                  className="px-3 py-2 text-xs font-medium text-slate-300 hover:text-white"
+                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 text-sm font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white"
                 >
-                  Sign Out
+                  <Plus className="w-4 h-4" />
+                  Add Money / Deposit
                 </button>
-              </>
+                <div className="flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => handleSelect('wallet')}
+                    className="text-sm font-mono-num text-[#FB923C] font-semibold"
+                  >
+                    {formatCoins(profile.walletBalance)} Coins
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileOpen(false);
+                      void logout();
+                    }}
+                    className="px-3 py-2 text-xs font-medium text-slate-300 hover:text-white"
+                  >
+                    Sign Out
+                  </button>
+                </div>
+              </div>
             ) : (
               <button
                 type="button"

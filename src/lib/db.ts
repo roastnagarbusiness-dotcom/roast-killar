@@ -550,11 +550,13 @@ export async function submitDepositRequest(
   userProfile: UserProfile,
   amount: number,
   utr: string,
+  payerUpiId = '',
   screenshotDataUrl?: string,
   screenshotMimeType?: AllowedMimeType
 ): Promise<string> {
   const cleanAmount = Math.round(amount);
   const cleanUtr = utr.trim();
+  const cleanPayerUpi = payerUpiId.trim().slice(0, FIELD_LIMITS.UPI_ID_MAX);
   if (cleanAmount < FIELD_LIMITS.DEPOSIT_MIN || cleanAmount > FIELD_LIMITS.DEPOSIT_MAX) {
     throw new Error(
       `Deposit amount must be between ₹${FIELD_LIMITS.DEPOSIT_MIN} and ₹${FIELD_LIMITS.DEPOSIT_MAX}.`
@@ -562,6 +564,9 @@ export async function submitDepositRequest(
   }
   if (!REGEX_PATTERNS.UTR_12.test(cleanUtr)) {
     throw new Error('UTR / Reference Number must be exactly 12 numeric digits.');
+  }
+  if (cleanPayerUpi && !cleanPayerUpi.includes('@')) {
+    throw new Error('Please enter a valid UPI ID (e.g., yourname@ybl or yourname@fam).');
   }
 
   const hasScreenshot = Boolean(screenshotDataUrl && screenshotMimeType);
@@ -582,6 +587,8 @@ export async function submitDepositRequest(
       userId: userProfile.uid,
       playerName: userProfile.displayName.slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX),
       playerEmail: userProfile.email.slice(0, 180),
+      playerFfUid: (userProfile.ffUid || '').trim().slice(0, FIELD_LIMITS.FF_UID_MAX),
+      payerUpiId: cleanPayerUpi,
       amount: cleanAmount,
       utr: cleanUtr,
       screenshotMediaId: mediaId,

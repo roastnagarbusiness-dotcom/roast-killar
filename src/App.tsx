@@ -288,6 +288,7 @@ function ArenaShell() {
         activeView={activeView}
         onNavigate={setActiveView}
         onOpenSupport={() => setSupportOpen(true)}
+        onOpenDeposit={handleOpenDeposit}
         pendingDepositCount={pendingDepositCount}
       />
 

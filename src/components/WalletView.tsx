@@ -120,7 +120,7 @@ export function WalletView({
   const statusLabel = (s: 'pending' | 'approved' | 'rejected', isWithdrawal = false) => {
     if (s === 'approved') {
       return (
-        <span className="text-emerald-400 font-medium">{isWithdrawal ? 'Paid' : 'Approved'}</span>
+        <span className="text-emerald-400 font-medium">{isWithdrawal ? 'Paid' : 'Successful'}</span>
       );
     }
     if (s === 'rejected') return <span className="text-red-400 font-medium">Rejected</span>;
@@ -157,7 +157,7 @@ export function WalletView({
             className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white transition-colors whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
-            Add Coins
+            Add Money / Deposit
           </button>
           <button
             type="button"
@@ -264,6 +264,9 @@ export function WalletView({
                       <tr key={d.id} className="hover:bg-white/[0.02]">
                         <td className="py-3 pr-3 font-mono-num text-xs text-slate-200">
                           {d.utr}
+                          {d.payerUpiId && (
+                            <p className="text-[11px] text-slate-400 mt-0.5">UPI: {d.payerUpiId}</p>
+                          )}
                           {d.adminNote && (
                             <p className="text-[11px] font-sans text-slate-400 mt-0.5">{d.adminNote}</p>
                           )}

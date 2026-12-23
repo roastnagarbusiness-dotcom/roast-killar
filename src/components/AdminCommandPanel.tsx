@@ -16,6 +16,8 @@ import {
   Trophy,
   Upload,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -100,6 +102,45 @@ export function AdminCommandPanel({
 }: AdminCommandPanelProps) {
   const [tab, setTab] = useState<AdminTab>('matches');
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const soundEnabledRef = useRef(true);
+  const initializedDepsRef = useRef(false);
+  const seenPendingIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
+
+  const playDepositAlertChime = useCallback(() => {
+    if (!soundEnabledRef.current || typeof window === 'undefined') return;
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+      const notes = [880, 1174.66];
+      notes.forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + i * 0.14);
+        gain.gain.setValueAtTime(0.001, now + i * 0.14);
+        gain.gain.exponentialRampToValueAtTime(0.18, now + i * 0.14 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.28);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + i * 0.14);
+        osc.stop(now + i * 0.14 + 0.3);
+      });
+      window.setTimeout(() => {
+        void ctx.close().catch(() => undefined);
+      }, 700);
+    } catch {
+      // Autoplay blocked until user interacts with the page
+    }
+  }, []);
 
   const showToast = useCallback((type: 'ok' | 'err', text: string) => {
     setToast({ type, text });
@@ -225,7 +266,32 @@ export function AdminCommandPanel({
   // Real-time listeners for instant deposit alerts & withdraw updates
   useEffect(() => {
     const unsubDeps = subscribeAllDeposits(
-      (rows) => setDeposits(rows),
+      (rows) => {
+        setDeposits(rows);
+        const pendingIds = rows.filter((r) => r.status === 'pending').map((r) => r.id);
+        if (!initializedDepsRef.current) {
+          initializedDepsRef.current = true;
+          seenPendingIdsRef.current = new Set(pendingIds);
+          return;
+        }
+        let hasNew = false;
+        for (const id of pendingIds) {
+          if (!seenPendingIdsRef.current.has(id)) {
+            hasNew = true;
+            seenPendingIdsRef.current.add(id);
+          }
+        }
+        if (hasNew) {
+          playDepositAlertChime();
+          const latest = rows.find((r) => r.status === 'pending');
+          if (latest) {
+            showToast(
+              'ok',
+              `New Deposit Request: ${latest.playerName} paid ₹${formatCoins(latest.amount)} | UTR: ${latest.utr}`
+            );
+          }
+        }
+      },
       (err) => showToast('err', extractFriendlyError(err, 'Real-time deposit listener error.'))
     );
     const unsubWds = subscribeAllWithdrawals(
@@ -236,7 +302,7 @@ export function AdminCommandPanel({
       unsubDeps();
       unsubWds();
     };
-  }, [showToast]);
+  }, [playDepositAlertChime, showToast]);
 
   // Real-time listeners for joined players across recent/active matches
   const trackedTournamentsKey = tournaments
@@ -632,7 +698,10 @@ export function AdminCommandPanel({
       const note = adminNotes[dep.id] || '';
       if (action === 'approve') {
         await approveDepositAtomic(dep, note);
-        showToast('ok', `Accepted! Added ${formatCoins(dep.amount)} Coins to ${dep.playerName}.`);
+        showToast(
+          'ok',
+          `Successful! Sent ${formatCoins(dep.amount)} Coins to ${dep.playerName}'s wallet.`
+        );
       } else {
         await rejectDepositAtomic(dep, note);
         showToast('ok', `Rejected deposit request for ${dep.playerName}.`);
@@ -744,69 +813,103 @@ export function AdminCommandPanel({
       </div>
 
       {/* Real-Time Instant Deposit Notification Alert Banner */}
-      {pendingDeposits.length > 0 && (
-        <div
-          role="alert"
-          className="bg-[#181410] border border-[#F97316]/50 rounded-xl p-4 space-y-3"
-        >
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#FB923C]">
-            <Bell className="w-4 h-4" />
-            <span>
-              Instant Deposit Alerts ({pendingDeposits.length} Pending)
-            </span>
-          </div>
-          <div className="space-y-2.5">
-            {pendingDeposits.map((dep) => (
-              <div
-                key={dep.id}
-                className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-3 rounded-lg bg-[#0A0C0F] border border-white/[0.08]"
-              >
-                <div className="text-sm text-white min-w-0">
-                  <span className="font-semibold text-[#FB923C]">New Deposit Request: </span>
-                  <span className="font-medium">{dep.playerName}</span> paid{' '}
-                  <span className="font-mono-num font-bold text-emerald-400">
-                    ₹{formatCoins(dep.amount)}
-                  </span>{' '}
-                  - UTR:{' '}
-                  <span className="font-mono-num font-semibold text-white">{dep.utr}</span>
-                  <span className="block sm:inline sm:ml-2 text-xs text-slate-500">
-                    {formatDateTimeShort(dep.createdAt)}
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {dep.screenshotMediaId && (
-                    <button
-                      type="button"
-                      onClick={() => setPreviewMediaId(dep.screenshotMediaId)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-white/15 text-slate-200 hover:bg-white/[0.05]"
-                    >
-                      <ImageIcon className="w-3.5 h-3.5" />
-                      Proof
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={busyId === dep.id}
-                    onClick={() => void handleDepositAction(dep, 'approve')}
-                    className="px-3.5 py-1.5 text-xs font-semibold rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white"
-                  >
-                    {busyId === dep.id ? 'Processing...' : 'Accept'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyId === dep.id}
-                    onClick={() => void handleDepositAction(dep, 'reject')}
-                    className="px-3.5 py-1.5 text-xs font-semibold rounded-md border border-red-500/40 text-red-300 hover:bg-red-500/15 disabled:opacity-50"
-                  >
-                    Reject
-                  </button>
-                </div>
+      {pendingDeposits.length > 0 && (() => {
+        const usersByUid = new Map(allUsers.map((u) => [u.uid, u]));
+        return (
+          <div
+            role="alert"
+            className="bg-[#181410] border border-[#F97316]/60 rounded-xl p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#FB923C]">
+                <Bell className="w-4 h-4" />
+                <span>
+                  Live Deposit Alerts ({pendingDeposits.length} Pending)
+                </span>
               </div>
-            ))}
+              <button
+                type="button"
+                onClick={() => setSoundEnabled((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md border border-white/15 text-slate-200 hover:bg-white/[0.06]"
+                title={soundEnabled ? 'Mute alert sound' : 'Enable alert sound'}
+              >
+                {soundEnabled ? (
+                  <>
+                    <Volume2 className="w-3.5 h-3.5 text-[#FB923C]" />
+                    Sound On
+                  </>
+                ) : (
+                  <>
+                    <VolumeX className="w-3.5 h-3.5 text-slate-400" />
+                    Muted
+                  </>
+                )}
+              </button>
+            </div>
+            <div className="space-y-2.5">
+              {pendingDeposits.map((dep) => {
+                const prof = usersByUid.get(dep.userId);
+                const ffUidDisplay = dep.playerFfUid || prof?.ffUid || '—';
+                return (
+                  <div
+                    key={dep.id}
+                    className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-3 rounded-lg bg-[#0A0C0F] border border-white/[0.08]"
+                  >
+                    <div className="text-sm text-white min-w-0 space-y-0.5">
+                      <p>
+                        <span className="font-semibold text-[#FB923C]">New Deposit Request: </span>
+                        <span className="font-semibold">{dep.playerName}</span>{' '}
+                        <span className="text-xs font-mono-num text-slate-300">
+                          (UID: {ffUidDisplay})
+                        </span>{' '}
+                        paid{' '}
+                        <span className="font-mono-num font-bold text-emerald-400">
+                          ₹{formatCoins(dep.amount)}
+                        </span>{' '}
+                        | UTR:{' '}
+                        <span className="font-mono-num font-semibold text-white">{dep.utr}</span>
+                      </p>
+                      <p className="text-xs text-slate-400 font-mono-num">
+                        {dep.payerUpiId ? `UPI: ${dep.payerUpiId} · ` : ''}
+                        {formatExactDateTime(dep.createdAt)}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {dep.screenshotMediaId && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMediaId(dep.screenshotMediaId)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-white/15 text-slate-200 hover:bg-white/[0.05]"
+                        >
+                          <ImageIcon className="w-3.5 h-3.5" />
+                          Proof
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={busyId === dep.id}
+                        onClick={() => void handleDepositAction(dep, 'approve')}
+                        className="px-3.5 py-1.5 text-xs font-semibold rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white whitespace-nowrap"
+                      >
+                        {busyId === dep.id ? 'Processing...' : 'Accept & Send Coins'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === dep.id}
+                        onClick={() => void handleDepositAction(dep, 'reject')}
+                        className="px-3.5 py-1.5 text-xs font-semibold rounded-md border border-red-500/40 text-red-300 hover:bg-red-500/15 disabled:opacity-50"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Floating Toast (always visible on mobile & desktop) */}
       {toast && (
@@ -879,7 +982,7 @@ export function AdminCommandPanel({
           matchTitle: string;
           timestamp: DepositRequest['createdAt'] | null;
           timeMs: number;
-          statusLabel: 'Approved' | 'Pending' | 'Rejected' | 'Completed' | 'Refunded';
+          statusLabel: 'Approved' | 'Successful' | 'Pending' | 'Rejected' | 'Completed' | 'Refunded';
         };
 
         const rows: HistoryRow[] = [
@@ -887,7 +990,7 @@ export function AdminCommandPanel({
             const prof = usersByUid.get(d.userId);
             const statusLabel: HistoryRow['statusLabel'] =
               d.status === 'approved'
-                ? 'Approved'
+                ? 'Successful'
                 : d.status === 'rejected'
                 ? 'Rejected'
                 : 'Pending';
@@ -896,8 +999,8 @@ export function AdminCommandPanel({
               category: 'deposits',
               typeLabel: 'Deposit',
               playerName: d.playerName || prof?.displayName || 'Player',
-              ffUid: prof?.ffUid || '',
-              upiOrAccount: '',
+              ffUid: d.playerFfUid || prof?.ffUid || '',
+              upiOrAccount: d.payerUpiId || '',
               utr: d.utr || '',
               amount: Number(d.amount) || 0,
               amountSign: '+',
@@ -1057,7 +1160,9 @@ export function AdminCommandPanel({
                   <tbody className="divide-y divide-white/[0.06]">
                     {filteredRows.map((row) => {
                       const statusCls =
-                        row.statusLabel === 'Approved' || row.statusLabel === 'Completed'
+                        row.statusLabel === 'Approved' ||
+                        row.statusLabel === 'Successful' ||
+                        row.statusLabel === 'Completed'
                           ? 'text-emerald-400'
                           : row.statusLabel === 'Rejected'
                           ? 'text-red-400'
@@ -1783,8 +1888,33 @@ export function AdminCommandPanel({
           </div>
 
           <div className="bg-[#12151B] border border-white/[0.08] rounded-xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-white/[0.08]">
-              <h2 className="font-display text-2xl font-bold text-white">FamPay Deposit Requests</h2>
+            <div className="px-5 py-4 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-2xl font-bold text-white">
+                  Pending Deposits &amp; Verification Queue
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Verify the UTR and amount in your bank/FamPay app, then click &ldquo;Accept &amp;
+                  Send Coins&rdquo; to credit 1 Rupee = 1 Coin immediately.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSoundEnabled((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-white/12 text-slate-200 hover:bg-white/[0.05]"
+              >
+                {soundEnabled ? (
+                  <>
+                    <Volume2 className="w-3.5 h-3.5 text-[#FB923C]" />
+                    Alert Sound On
+                  </>
+                ) : (
+                  <>
+                    <VolumeX className="w-3.5 h-3.5 text-slate-400" />
+                    Alert Sound Off
+                  </>
+                )}
+              </button>
             </div>
             {visibleDeposits.length === 0 ? (
               <p className="py-10 text-center text-sm text-slate-400">
@@ -1792,92 +1922,132 @@ export function AdminCommandPanel({
               </p>
             ) : (
               <div className="divide-y divide-white/[0.06]">
-                {visibleDeposits.map((dep) => (
-                  <div
-                    key={dep.id}
-                    className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-                  >
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <span className="font-mono-num text-base font-semibold text-white">
-                          ₹{formatCoins(dep.amount)}
-                        </span>
-                        <span className="text-sm text-slate-200 font-medium">{dep.playerName}</span>
-                        <span
-                          className={`text-xs font-medium ${
-                            dep.status === 'approved'
-                              ? 'text-emerald-400'
-                              : dep.status === 'rejected'
-                              ? 'text-red-400'
-                              : 'text-amber-400'
-                          }`}
-                        >
-                          {dep.status === 'approved'
-                            ? 'Accepted'
-                            : dep.status === 'rejected'
-                            ? 'Rejected'
-                            : 'Pending'}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
-                        <span className="font-mono-num text-slate-300">UTR: {dep.utr}</span>
-                        <button
-                          type="button"
-                          onClick={() => void handleCopy(dep.utr, dep.id)}
-                          className="inline-flex items-center gap-1 text-[#FB923C] hover:underline"
-                        >
-                          {copiedKey === dep.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                          {copiedKey === dep.id ? 'Copied' : 'Copy'}
-                        </button>
-                        <span>{formatDateTimeShort(dep.createdAt)}</span>
-                      </div>
-                    </div>
+                {(() => {
+                  const usersByUid = new Map(allUsers.map((u) => [u.uid, u]));
+                  return visibleDeposits.map((dep) => {
+                    const prof = usersByUid.get(dep.userId);
+                    const ffUidVal = dep.playerFfUid || prof?.ffUid || '';
+                    return (
+                      <div
+                        key={dep.id}
+                        className="p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4"
+                      >
+                        <div className="space-y-1.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <span className="font-mono-num text-base font-bold text-white">
+                              ₹{formatCoins(dep.amount)}
+                            </span>
+                            <span className="text-xs font-mono-num text-[#FB923C]">
+                              ({formatCoins(dep.amount)} Coins)
+                            </span>
+                            <span className="text-sm text-slate-100 font-semibold">
+                              {dep.playerName}
+                            </span>
+                            <span
+                              className={`text-xs font-semibold ${
+                                dep.status === 'approved'
+                                  ? 'text-emerald-400'
+                                  : dep.status === 'rejected'
+                                  ? 'text-red-400'
+                                  : 'text-amber-400'
+                              }`}
+                            >
+                              {dep.status === 'approved'
+                                ? 'Successful'
+                                : dep.status === 'rejected'
+                                ? 'Rejected'
+                                : 'Pending'}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
+                            <span className="font-mono-num text-slate-300">
+                              FF UID: {ffUidVal || '—'}
+                            </span>
+                            {ffUidVal && (
+                              <button
+                                type="button"
+                                onClick={() => void handleCopy(ffUidVal, `duid_${dep.id}`)}
+                                className="inline-flex items-center gap-1 text-[#FB923C] hover:underline"
+                              >
+                                {copiedKey === `duid_${dep.id}` ? 'Copied' : 'Copy UID'}
+                              </button>
+                            )}
+                            <span className="font-mono-num text-slate-300">
+                              UPI: {dep.payerUpiId || '—'}
+                            </span>
+                            {dep.payerUpiId && (
+                              <button
+                                type="button"
+                                onClick={() => void handleCopy(dep.payerUpiId || '', `dupi_${dep.id}`)}
+                                className="inline-flex items-center gap-1 text-[#FB923C] hover:underline"
+                              >
+                                {copiedKey === `dupi_${dep.id}` ? 'Copied' : 'Copy UPI'}
+                              </button>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
+                            <span className="font-mono-num text-white">UTR: {dep.utr}</span>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopy(dep.utr, dep.id)}
+                              className="inline-flex items-center gap-1 text-[#FB923C] hover:underline"
+                            >
+                              {copiedKey === dep.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                              {copiedKey === dep.id ? 'Copied' : 'Copy UTR'}
+                            </button>
+                            <span className="font-mono-num text-slate-400">
+                              {formatExactDateTime(dep.createdAt)}
+                            </span>
+                          </div>
+                        </div>
 
-                    <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                      {dep.screenshotMediaId && (
-                        <button
-                          type="button"
-                          onClick={() => setPreviewMediaId(dep.screenshotMediaId)}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-white/12 text-slate-200 hover:bg-white/[0.05]"
-                        >
-                          <ImageIcon className="w-3.5 h-3.5" />
-                          View Proof
-                        </button>
-                      )}
+                        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                          {dep.screenshotMediaId && (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewMediaId(dep.screenshotMediaId)}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-white/12 text-slate-200 hover:bg-white/[0.05]"
+                            >
+                              <ImageIcon className="w-3.5 h-3.5" />
+                              View Proof
+                            </button>
+                          )}
 
-                      {dep.status === 'pending' && (
-                        <>
-                          <input
-                            type="text"
-                            maxLength={FIELD_LIMITS.ADMIN_NOTE_MAX}
-                            value={adminNotes[dep.id] || ''}
-                            onChange={(e) =>
-                              setAdminNotes((prev) => ({ ...prev, [dep.id]: e.target.value }))
-                            }
-                            placeholder="Optional note"
-                            className="w-36 px-2.5 py-2 text-xs rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600"
-                          />
-                          <button
-                            type="button"
-                            disabled={busyId === dep.id}
-                            onClick={() => void handleDepositAction(dep, 'approve')}
-                            className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white"
-                          >
-                            Accept
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyId === dep.id}
-                            onClick={() => void handleDepositAction(dep, 'reject')}
-                            className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-red-500/40 text-red-300 hover:bg-red-500/15 disabled:opacity-50"
-                          >
-                            Reject
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                          {dep.status === 'pending' && (
+                            <>
+                              <input
+                                type="text"
+                                maxLength={FIELD_LIMITS.ADMIN_NOTE_MAX}
+                                value={adminNotes[dep.id] || ''}
+                                onChange={(e) =>
+                                  setAdminNotes((prev) => ({ ...prev, [dep.id]: e.target.value }))
+                                }
+                                placeholder="Optional note"
+                                className="w-36 px-2.5 py-2 text-xs rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600"
+                              />
+                              <button
+                                type="button"
+                                disabled={busyId === dep.id}
+                                onClick={() => void handleDepositAction(dep, 'approve')}
+                                className="px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white whitespace-nowrap"
+                              >
+                                {busyId === dep.id ? 'Processing...' : 'Accept & Send Coins'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyId === dep.id}
+                                onClick={() => void handleDepositAction(dep, 'reject')}
+                                className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-red-500/40 text-red-300 hover:bg-red-500/15 disabled:opacity-50"
+                              >
+                                Reject
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  });
+                })()}
               </div>
             )}
           </div>

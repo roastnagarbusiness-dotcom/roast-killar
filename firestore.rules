@@ -211,13 +211,15 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'userId', 'playerName', 'playerEmail', 'amount',
-          'utr', 'screenshotMediaId', 'status', 'adminNote',
+          'userId', 'playerName', 'playerEmail', 'playerFfUid', 'payerUpiId',
+          'amount', 'utr', 'screenshotMediaId', 'status', 'adminNote',
           'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.userId) &&
         isValidString(data.playerName, 1, 80) &&
         isValidString(data.playerEmail, 3, 180) &&
+        (!('playerFfUid' in data) || isValidString(data.playerFfUid, 0, 20)) &&
+        (!('payerUpiId' in data) || isValidString(data.payerUpiId, 0, 100)) &&
         isPosNumber(data.amount, 10, 50000) &&
         isValidString(data.utr, 12, 12) &&
         data.utr.matches('^[0-9]{12}$') &&

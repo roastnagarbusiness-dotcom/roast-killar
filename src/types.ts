@@ -120,6 +120,8 @@ export interface DepositRequest {
   userId: string;
   playerName: string;
   playerEmail: string;
+  playerFfUid?: string;
+  payerUpiId?: string;
   amount: number;
   utr: string;
   screenshotMediaId: string;
@@ -186,8 +188,8 @@ export const FIELD_LIMITS = {
   ROOM_ID_MAX: 64,
   ROOM_PASS_MAX: 64,
   ADMIN_NOTE_MAX: 240,
-  DEPOSIT_MIN: 20,
-  DEPOSIT_MAX: 100,
+  DEPOSIT_MIN: 10,
+  DEPOSIT_MAX: 50000,
   WITHDRAW_MIN: 10,
   WITHDRAW_MAX: 50000,
   MEDIA_DATA_URL_MAX: 320000,
@@ -196,7 +198,7 @@ export const FIELD_LIMITS = {
 } as const;
 
 export const DEFAULT_FAMPAY_UPI = 'veeresh31@fam';
-export const FAMPAY_QUICK_AMOUNTS = [20, 40, 80, 100] as const;
+export const FAMPAY_QUICK_AMOUNTS = [20, 40, 50, 100] as const;
 
 export const REGEX_PATTERNS = {
   FF_UID: /^[0-9]+$/,
