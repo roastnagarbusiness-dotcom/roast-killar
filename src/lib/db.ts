@@ -29,6 +29,7 @@ import {
   MediaPurpose,
   PaymentSettings,
   PayoutMethod,
+  PublicStats,
   REGEX_PATTERNS,
   Registration,
   RoomCredentials,
@@ -68,7 +69,28 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
-    await setDoc(ref, payload);
+    const statsRef = doc(db, 'stats', 'public');
+    try {
+      await runTransaction(db, async (tx) => {
+        const statsSnap = await tx.get(statsRef);
+        tx.set(ref, payload);
+        if (!statsSnap.exists()) {
+          tx.set(statsRef, {
+            registeredUsers: 1,
+            appDownloads: 0,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          const cur = statsSnap.data() as Partial<PublicStats>;
+          tx.update(statsRef, {
+            registeredUsers: (Number(cur.registeredUsers) || 0) + 1,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+    } catch {
+      await setDoc(ref, payload);
+    }
     const created = await getDoc(ref);
     return created.data() as UserProfile;
   } catch (err) {
@@ -1034,6 +1056,117 @@ export async function fetchAllUsers(): Promise<UserProfile[]> {
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
+}
+
+export function subscribePublicStats(onData: (stats: PublicStats) => void): Unsubscribe {
+  const ref = doc(db, 'stats', 'public');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onData({ registeredUsers: 0, appDownloads: 0, updatedAt: null });
+        return;
+      }
+      const d = snap.data() as Partial<PublicStats>;
+      onData({
+        registeredUsers: Math.max(0, Number(d.registeredUsers) || 0),
+        appDownloads: Math.max(0, Number(d.appDownloads) || 0),
+        updatedAt: d.updatedAt ?? null,
+      });
+    },
+    () => {
+      onData({ registeredUsers: 0, appDownloads: 0, updatedAt: null });
+    }
+  );
+}
+
+export async function incrementAppDownloads(): Promise<void> {
+  const ref = doc(db, 'stats', 'public');
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) {
+        tx.set(ref, {
+          registeredUsers: 0,
+          appDownloads: 1,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const d = snap.data() as Partial<PublicStats>;
+        tx.update(ref, {
+          appDownloads: (Number(d.appDownloads) || 0) + 1,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch {
+    // Non-blocking best-effort metric increment
+  }
+}
+
+export async function syncPublicRegisteredUsers(count: number): Promise<void> {
+  const safeCount = Math.max(0, Math.round(count));
+  const ref = doc(db, 'stats', 'public');
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) {
+        tx.set(ref, {
+          registeredUsers: safeCount,
+          appDownloads: 0,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const d = snap.data() as Partial<PublicStats>;
+        const curReg = Number(d.registeredUsers) || 0;
+        if (safeCount > curReg) {
+          tx.update(ref, {
+            registeredUsers: safeCount,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+    });
+  } catch {
+    // Non-blocking admin reconciliation
+  }
+}
+
+export async function upsertActiveSession(sessionId: string, online: boolean): Promise<void> {
+  if (!sessionId || !REGEX_PATTERNS.ID_SAFE.test(sessionId)) return;
+  try {
+    await setDoc(doc(db, 'activeSessions', sessionId), {
+      online,
+      lastSeen: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking presence update
+  }
+}
+
+export function subscribeActiveUsersCount(onCount: (count: number) => void): Unsubscribe {
+  const cutoff = Timestamp.fromMillis(Date.now() - 4 * 60 * 1000);
+  const q = query(
+    collection(db, 'activeSessions'),
+    where('lastSeen', '>=', cutoff),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const activeCutoffMs = Date.now() - 3 * 60 * 1000;
+      let count = 0;
+      snap.docs.forEach((d) => {
+        const data = d.data() as { online?: boolean; lastSeen?: Timestamp };
+        const seenMs = data.lastSeen?.toMillis?.() ?? Date.now();
+        if (data.online === true && seenMs >= activeCutoffMs) {
+          count += 1;
+        }
+      });
+      onCount(count);
+    },
+    () => onCount(0)
+  );
 }
 
 export async function sendCoinsToUserAtomic(

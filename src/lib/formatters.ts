@@ -50,6 +50,21 @@ export function formatDateTimeShort(ts: Timestamp | null | undefined): string {
   })} IST`;
 }
 
+export function formatExactDateTime(ts: Timestamp | null | undefined): string {
+  if (!ts) return '—';
+  const date = ts.toDate();
+  return `${date.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+    timeZone: 'Asia/Kolkata',
+  })} IST`;
+}
+
 export function toDateTimeLocalInput(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(

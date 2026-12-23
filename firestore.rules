@@ -282,6 +282,21 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidPublicStats(data) {
+      return data.keys().hasAll(['registeredUsers', 'appDownloads', 'updatedAt']) &&
+        data.keys().hasOnly(['registeredUsers', 'appDownloads', 'updatedAt']) &&
+        isNonNegNumber(data.registeredUsers, 100000000) &&
+        isNonNegNumber(data.appDownloads, 100000000) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidActiveSession(data) {
+      return data.keys().hasAll(['online', 'lastSeen']) &&
+        data.keys().hasOnly(['online', 'lastSeen']) &&
+        data.online is bool &&
+        data.lastSeen is timestamp;
+    }
+
     // ───────────────────────────────────────────────────────────────
     // Cross-document helpers for atomic user debit operations
     // ───────────────────────────────────────────────────────────────
@@ -567,6 +582,39 @@ service cloud.firestore {
           )
         );
       allow update, delete: if false;
+    }
+
+    match /stats/public {
+      allow get: if true;
+      allow list: if false;
+      allow create: if isValidPublicStats(incoming()) &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isVerifiedUser() && incoming().registeredUsers <= 1 && incoming().appDownloads <= 1)
+        );
+      allow update: if isValidPublicStats(incoming()) &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isVerifiedUser() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['registeredUsers', 'updatedAt']) &&
+            incoming().registeredUsers == existing().registeredUsers + 1 &&
+            !exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))) ||
+          (isVerifiedUser() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['appDownloads', 'updatedAt']) &&
+            incoming().appDownloads == existing().appDownloads + 1)
+        );
+      allow delete: if false;
+    }
+
+    match /activeSessions/{sessionId} {
+      allow get: if false;
+      allow list: if true;
+      allow create, update: if isValidId(sessionId) &&
+        isSignedIn() &&
+        isValidActiveSession(incoming()) &&
+        incoming().lastSeen == request.time;
+      allow delete: if false;
     }
   }
 }

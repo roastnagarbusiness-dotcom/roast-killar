@@ -1,8 +1,9 @@
-import { Download, Search, Share2, ShieldCheck, WifiOff, X } from 'lucide-react';
+import { Download, Search, Share2, ShieldCheck, Users, WifiOff, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BATTLEGROUND_MODES,
   HERO_BANNER_URL,
+  PublicStats,
   Registration,
   Tournament,
   TournamentMode,
@@ -11,10 +12,14 @@ import {
   fetchPlayerRegistration,
   fetchTournaments,
   fetchWalletTransactions,
+  incrementAppDownloads,
+  subscribeActiveUsersCount,
   subscribePendingDepositCount,
+  subscribePublicStats,
+  upsertActiveSession,
 } from './lib/db';
 import { extractFriendlyError } from './lib/firebase';
-import { copyToClipboard, formatCoins } from './lib/formatters';
+import { copyToClipboard, formatCoins, makeSafeId } from './lib/formatters';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ActiveView, Header } from './components/Header';
@@ -66,6 +71,81 @@ function ArenaShell() {
   const [toast, setToast] = useState<string | null>(null);
   const [walletRefreshSignal, setWalletRefreshSignal] = useState(0);
   const [pendingDepositCount, setPendingDepositCount] = useState(0);
+  const [publicStats, setPublicStats] = useState<PublicStats>({
+    registeredUsers: 0,
+    appDownloads: 0,
+    updatedAt: null,
+  });
+  const [activeUsersOnline, setActiveUsersOnline] = useState(0);
+
+  // Real-time public aggregate stats & online players count (visible to everyone, zero PII)
+  useEffect(() => {
+    const unsubStats = subscribePublicStats(setPublicStats);
+    const unsubOnline = subscribeActiveUsersCount(setActiveUsersOnline);
+    return () => {
+      unsubStats();
+      unsubOnline();
+    };
+  }, []);
+
+  // Track signed-in user presence with an anonymous ephemeral session ID (90s visible heartbeat)
+  useEffect(() => {
+    if (!authReady || !user?.uid) return;
+    let sessionId = '';
+    try {
+      sessionId = window.sessionStorage.getItem('rk_sess_id') || '';
+      if (!sessionId) {
+        sessionId = makeSafeId('sess');
+        window.sessionStorage.setItem('rk_sess_id', sessionId);
+      }
+    } catch {
+      sessionId = makeSafeId('sess');
+    }
+
+    const markOnline = () => {
+      if (document.visibilityState === 'visible') {
+        void upsertActiveSession(sessionId, true);
+      }
+    };
+    const markOffline = () => {
+      void upsertActiveSession(sessionId, false);
+    };
+
+    markOnline();
+    const interval = window.setInterval(markOnline, 90000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        markOnline();
+      } else {
+        markOffline();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', markOffline);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', markOffline);
+      markOffline();
+    };
+  }, [authReady, user?.uid]);
+
+  // Count unique PWA app installs once per device when user installs
+  useEffect(() => {
+    const onInstalled = () => {
+      if (!user?.uid) return;
+      try {
+        if (window.localStorage.getItem('rk_dl_counted') === '1') return;
+        window.localStorage.setItem('rk_dl_counted', '1');
+      } catch {
+        // Proceed with best-effort increment
+      }
+      void incrementAppDownloads();
+    };
+    window.addEventListener('appinstalled', onInstalled);
+    return () => window.removeEventListener('appinstalled', onInstalled);
+  }, [user?.uid]);
 
   useEffect(() => {
     if (!authReady || !isAdmin) {
@@ -176,18 +256,7 @@ function ArenaShell() {
     });
   }, [tournaments, statusFilter, modeFilter, searchQuery]);
 
-  const activeCount = useMemo(
-    () => tournaments.filter((t) => t.status === 'upcoming' || t.status === 'live').length,
-    [tournaments]
-  );
-
-  const totalListedPool = useMemo(
-    () =>
-      tournaments
-        .filter((t) => t.status === 'upcoming' || t.status === 'live')
-        .reduce((sum, t) => sum + (Number(t.prizePool) || 0), 0),
-    [tournaments]
-  );
+  const totalAppUsers = Math.max(publicStats.registeredUsers, publicStats.appDownloads);
 
   function handleJoinClick(t: Tournament) {
     if (!user || !profile) {
@@ -308,32 +377,40 @@ function ArenaShell() {
               </div>
             </section>
 
-            {/* Arena KPI Strip */}
-            <section className="border-b border-white/[0.08] bg-[#0D1015]">
-              <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-5 grid grid-cols-2 lg:grid-cols-4 gap-6">
-                <div>
-                  <p className="text-xs text-slate-400">Open Matches</p>
-                  <p className="mt-1 font-display text-3xl font-bold text-white tabular-nums">
-                    {activeCount}
-                  </p>
+            {/* Public Live Stats Bar (Strictly 2 non-private counters) */}
+            <section
+              aria-label="Live community stats"
+              className="border-b border-white/[0.08] bg-[#0D1015]"
+            >
+              <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-5 grid grid-cols-2 divide-x divide-white/[0.08]">
+                <div className="pr-4 sm:pr-8 flex items-center justify-center sm:justify-start gap-3.5">
+                  <div className="w-10 h-10 rounded-lg bg-[#12151B] border border-white/[0.08] flex items-center justify-center shrink-0">
+                    <Users className="w-5 h-5 text-[#FB923C]" />
+                  </div>
+                  <div>
+                    <p className="text-[11px] sm:text-xs text-slate-400">
+                      Total Downloads / Registered Users
+                    </p>
+                    <p className="mt-0.5 font-display text-2xl sm:text-3xl font-bold text-white tabular-nums leading-none">
+                      {formatCoins(totalAppUsers)}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <p className="text-xs text-slate-400">Active Prize Pools</p>
-                  <p className="mt-1 font-display text-3xl font-bold text-[#FB923C] tabular-nums">
-                    ₹{formatCoins(totalListedPool)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-slate-400">Wallet Rate</p>
-                  <p className="mt-1 font-display text-3xl font-bold text-white tabular-nums">
-                    1 Coin = ₹1
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-slate-400">Room Unlock Window</p>
-                  <p className="mt-1 font-display text-3xl font-bold text-white tabular-nums">
-                    15 Min Early
-                  </p>
+                <div className="pl-4 sm:pl-8 flex items-center justify-center sm:justify-start gap-3.5">
+                  <div className="w-10 h-10 rounded-lg bg-[#12151B] border border-white/[0.08] flex items-center justify-center shrink-0">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full bg-emerald-400"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <div>
+                    <p className="text-[11px] sm:text-xs text-slate-400">
+                      Currently Active Players Online
+                    </p>
+                    <p className="mt-0.5 font-display text-2xl sm:text-3xl font-bold text-emerald-400 tabular-nums leading-none">
+                      {formatCoins(activeUsersOnline)}
+                    </p>
+                  </div>
                 </div>
               </div>
             </section>
@@ -576,6 +653,8 @@ function ArenaShell() {
             adminUid={user.uid}
             tournaments={tournaments}
             onRefreshTournaments={refreshTournaments}
+            publicStats={publicStats}
+            activeUsersOnline={activeUsersOnline}
           />
         )}
       </main>

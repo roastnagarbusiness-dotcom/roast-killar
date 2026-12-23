@@ -159,6 +159,12 @@ export interface WalletTransaction {
   createdAt: Timestamp;
 }
 
+export interface PublicStats {
+  registeredUsers: number;
+  appDownloads: number;
+  updatedAt: Timestamp | null;
+}
+
 export const FIELD_LIMITS = {
   DISPLAY_NAME_MAX: 80,
   PHONE_MAX: 20,

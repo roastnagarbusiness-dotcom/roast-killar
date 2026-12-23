@@ -241,6 +241,27 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "type", "amount", "direction", "label", "tournamentId", "refId", "createdAt"]
+    },
+    "PublicStats": {
+      "title": "PublicStats",
+      "description": "Public, PII-free aggregate counters for total registered users and app downloads.",
+      "type": "object",
+      "properties": {
+        "registeredUsers": { "type": "number" },
+        "appDownloads": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["registeredUsers", "appDownloads", "updatedAt"]
+    },
+    "ActiveSession": {
+      "title": "ActiveSession",
+      "description": "Anonymous, PII-free heartbeat record for counting currently active players online.",
+      "type": "object",
+      "properties": {
+        "online": { "type": "boolean" },
+        "lastSeen": { "type": "string", "format": "date-time" }
+      },
+      "required": ["online", "lastSeen"]
     }
   },
   "firestore": {
@@ -291,6 +312,14 @@
     "/walletTransactions/{txId}": {
       "schema": { "$ref": "#/entities/WalletTransaction" },
       "description": "Immutable coin wallet ledger transactions."
+    },
+    "/stats/public": {
+      "schema": { "$ref": "#/entities/PublicStats" },
+      "description": "Public aggregate registered user and app download counters (no PII or financial data)."
+    },
+    "/activeSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ActiveSession" },
+      "description": "Anonymous ephemeral presence heartbeats containing no PII."
     }
   }
 }

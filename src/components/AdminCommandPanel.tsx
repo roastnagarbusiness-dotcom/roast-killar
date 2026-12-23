@@ -1,9 +1,10 @@
-import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
+import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Check,
   Coins,
   Copy,
+  History,
   Image as ImageIcon,
   KeyRound,
   Plus,
@@ -25,6 +26,7 @@ import {
   DepositRequest,
   FIELD_LIMITS,
   PaymentSettings,
+  PublicStats,
   Registration,
   Tournament,
   TournamentMode,
@@ -55,6 +57,7 @@ import {
   subscribeAllDeposits,
   subscribeAllWithdrawals,
   subscribeTournamentRegistrations,
+  syncPublicRegisteredUsers,
   updateTournamentStatus,
 } from '../lib/db';
 import { extractFriendlyError } from '../lib/firebase';
@@ -62,6 +65,7 @@ import {
   copyToClipboard,
   formatCoins,
   formatDateTimeShort,
+  formatExactDateTime,
   formatMatchDate,
   formatMatchTime,
   toDateTimeLocalInput,
@@ -69,18 +73,30 @@ import {
 import { CompressedImage, compressImageFile } from '../lib/imageUtils';
 import { ArenaImage } from './ArenaImage';
 
-type AdminTab = 'matches' | 'joined' | 'create' | 'deposits' | 'withdraws' | 'send-coins' | 'payments';
+type AdminTab =
+  | 'matches'
+  | 'joined'
+  | 'history'
+  | 'create'
+  | 'deposits'
+  | 'withdraws'
+  | 'send-coins'
+  | 'payments';
 
 interface AdminCommandPanelProps {
   adminUid: string;
   tournaments: Tournament[];
   onRefreshTournaments: () => Promise<void>;
+  publicStats: PublicStats;
+  activeUsersOnline: number;
 }
 
 export function AdminCommandPanel({
   adminUid,
   tournaments,
   onRefreshTournaments,
+  publicStats,
+  activeUsersOnline,
 }: AdminCommandPanelProps) {
   const [tab, setTab] = useState<AdminTab>('matches');
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -166,6 +182,11 @@ export function AdminCommandPanel({
   const [userSearch, setUserSearch] = useState('');
   const [coinInputs, setCoinInputs] = useState<Record<string, { amount: string; note: string }>>({});
   const [sendingUid, setSendingUid] = useState<string | null>(null);
+  const syncedRegCountRef = useRef(0);
+
+  /* ── All History & Logs Filter State ── */
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'deposits' | 'joins' | 'withdrawals'>('all');
+  const [historySearch, setHistorySearch] = useState('');
 
   const loadRequests = useCallback(async () => {
     setLoadingReq(true);
@@ -253,13 +274,19 @@ export function AdminCommandPanel({
 
   useEffect(() => {
     void loadPayments();
-  }, [loadPayments]);
+    void loadUsers();
+  }, [loadPayments, loadUsers]);
 
+  // Keep public registeredUsers counter reconciled with real user docs
   useEffect(() => {
-    if (tab === 'send-coins' && allUsers.length === 0) {
-      void loadUsers();
+    if (
+      allUsers.length > publicStats.registeredUsers &&
+      allUsers.length > syncedRegCountRef.current
+    ) {
+      syncedRegCountRef.current = allUsers.length;
+      void syncPublicRegisteredUsers(allUsers.length);
     }
-  }, [tab, allUsers.length, loadUsers]);
+  }, [allUsers.length, publicStats.registeredUsers]);
 
   const pendingDeposits = deposits.filter((d) => d.status === 'pending');
   const pendingDepCount = pendingDeposits.length;
@@ -677,6 +704,7 @@ export function AdminCommandPanel({
                 label: 'Joined Players',
                 badge: activeJoinedCount,
               },
+              { id: 'history', label: 'All History & Logs' },
               { id: 'create', label: 'Create' },
               {
                 id: 'deposits',
@@ -794,33 +822,346 @@ export function AdminCommandPanel({
         </div>
       )}
 
-      {/* Compact Stats Strip */}
+      {/* Admin Live Analytics Summary Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-[#12151B] border border-white/[0.08] rounded-xl p-4">
-          <p className="text-xs text-slate-400">Active Matches</p>
+          <p className="text-xs text-slate-400">Total Downloads / Registered Users</p>
           <p className="mt-1 font-display text-3xl font-bold text-white tabular-nums">
-            {tournaments.filter((t) => t.status === 'upcoming' || t.status === 'live').length}
+            {formatCoins(
+              Math.max(publicStats.registeredUsers, publicStats.appDownloads, allUsers.length)
+            )}
           </p>
         </div>
         <div className="bg-[#12151B] border border-white/[0.08] rounded-xl p-4">
-          <p className="text-xs text-slate-400">Completed Matches</p>
-          <p className="mt-1 font-display text-3xl font-bold text-white tabular-nums">
-            {tournaments.filter((t) => t.status === 'completed').length}
+          <p className="text-xs text-slate-400">Currently Active Users</p>
+          <p className="mt-1 font-display text-3xl font-bold text-emerald-400 tabular-nums">
+            {formatCoins(activeUsersOnline)}
           </p>
         </div>
         <div className="bg-[#12151B] border border-white/[0.08] rounded-xl p-4">
-          <p className="text-xs text-slate-400">Pending Deposits</p>
-          <p className="mt-1 font-display text-3xl font-bold text-amber-400 tabular-nums">
-            {pendingDepCount}
-          </p>
-        </div>
-        <div className="bg-[#12151B] border border-white/[0.08] rounded-xl p-4">
-          <p className="text-xs text-slate-400">Pending Withdrawals</p>
+          <p className="text-xs text-slate-400">Total Players Joined in Matches</p>
           <p className="mt-1 font-display text-3xl font-bold text-[#FB923C] tabular-nums">
-            {pendingWdCount}
+            {formatCoins(
+              Math.max(
+                activeJoinedCount,
+                tournaments.reduce((sum, t) => sum + (Number(t.filledSlots) || 0), 0)
+              )
+            )}
+          </p>
+        </div>
+        <div className="bg-[#12151B] border border-white/[0.08] rounded-xl p-4">
+          <p className="text-xs text-slate-400">Total Deposits Received</p>
+          <p className="mt-1 font-display text-3xl font-bold text-amber-400 tabular-nums">
+            ₹
+            {formatCoins(
+              deposits
+                .filter((d) => d.status === 'approved')
+                .reduce((sum, d) => sum + (Number(d.amount) || 0), 0)
+            )}
           </p>
         </div>
       </div>
+
+      {/* ─────────────── TAB 1C: ALL HISTORY & LOGS ─────────────── */}
+      {tab === 'history' && (() => {
+        const usersByUid = new Map(allUsers.map((u) => [u.uid, u]));
+        type HistoryRow = {
+          id: string;
+          category: 'deposits' | 'joins' | 'withdrawals';
+          typeLabel: string;
+          playerName: string;
+          ffUid: string;
+          upiOrAccount: string;
+          utr: string;
+          amount: number;
+          amountSign: '+' | '-' | '';
+          modeLabel: string;
+          matchTitle: string;
+          timestamp: DepositRequest['createdAt'] | null;
+          timeMs: number;
+          statusLabel: 'Approved' | 'Pending' | 'Rejected' | 'Completed' | 'Refunded';
+        };
+
+        const rows: HistoryRow[] = [
+          ...deposits.map((d): HistoryRow => {
+            const prof = usersByUid.get(d.userId);
+            const statusLabel: HistoryRow['statusLabel'] =
+              d.status === 'approved'
+                ? 'Approved'
+                : d.status === 'rejected'
+                ? 'Rejected'
+                : 'Pending';
+            return {
+              id: `dep_${d.id}`,
+              category: 'deposits',
+              typeLabel: 'Deposit',
+              playerName: d.playerName || prof?.displayName || 'Player',
+              ffUid: prof?.ffUid || '',
+              upiOrAccount: '',
+              utr: d.utr || '',
+              amount: Number(d.amount) || 0,
+              amountSign: '+',
+              modeLabel: '',
+              matchTitle: '',
+              timestamp: d.createdAt ?? null,
+              timeMs: d.createdAt?.toMillis?.() ?? 0,
+              statusLabel,
+            };
+          }),
+          ...allJoinedEntries.map(({ tournament, reg }): HistoryRow => {
+            const statusLabel: HistoryRow['statusLabel'] =
+              reg.payoutStatus === 'refunded'
+                ? 'Refunded'
+                : reg.payoutStatus === 'paid' || reg.payoutStatus === 'no_prize'
+                ? 'Completed'
+                : tournament.status === 'completed'
+                ? 'Completed'
+                : 'Approved';
+            return {
+              id: `join_${tournament.id}_${reg.userId}`,
+              category: 'joins',
+              typeLabel: 'Match Join',
+              playerName: reg.ffIgn || reg.playerName || 'Player',
+              ffUid: reg.ffUid || '',
+              upiOrAccount: '',
+              utr: '',
+              amount: Number(reg.entryPaid) || 0,
+              amountSign: '-',
+              modeLabel: getModeDisplayLabel(tournament.mode),
+              matchTitle: `${tournament.title} (Slot #${reg.slotNumber})`,
+              timestamp: reg.createdAt ?? null,
+              timeMs: reg.createdAt?.toMillis?.() ?? 0,
+              statusLabel,
+            };
+          }),
+          ...withdrawals.map((w): HistoryRow => {
+            const prof = usersByUid.get(w.userId);
+            const isBank = w.payoutMethod === 'bank';
+            const upiOrAccount = isBank
+              ? `Bank ${w.bankAccountNumber || ''} (${w.bankIfsc || ''})`.trim()
+              : w.upiId || '';
+            const statusLabel: HistoryRow['statusLabel'] =
+              w.status === 'approved'
+                ? 'Completed'
+                : w.status === 'rejected'
+                ? 'Rejected'
+                : 'Pending';
+            return {
+              id: `wd_${w.id}`,
+              category: 'withdrawals',
+              typeLabel: 'Withdrawal',
+              playerName: w.playerName || prof?.displayName || 'Player',
+              ffUid: prof?.ffUid || '',
+              upiOrAccount,
+              utr: w.adminNote || '',
+              amount: Number(w.amount) || 0,
+              amountSign: '-',
+              modeLabel: '',
+              matchTitle: '',
+              timestamp: w.createdAt ?? null,
+              timeMs: w.createdAt?.toMillis?.() ?? 0,
+              statusLabel,
+            };
+          }),
+        ].sort((a, b) => b.timeMs - a.timeMs);
+
+        const q = historySearch.trim().toLowerCase();
+        const filteredRows = rows.filter((r) => {
+          if (historyFilter !== 'all' && r.category !== historyFilter) return false;
+          if (!q) return true;
+          return (
+            r.playerName.toLowerCase().includes(q) ||
+            r.ffUid.toLowerCase().includes(q) ||
+            r.upiOrAccount.toLowerCase().includes(q) ||
+            r.utr.toLowerCase().includes(q) ||
+            r.modeLabel.toLowerCase().includes(q) ||
+            r.matchTitle.toLowerCase().includes(q) ||
+            r.statusLabel.toLowerCase().includes(q)
+          );
+        });
+
+        const depCount = rows.filter((r) => r.category === 'deposits').length;
+        const joinCount = rows.filter((r) => r.category === 'joins').length;
+        const wdCount = rows.filter((r) => r.category === 'withdrawals').length;
+
+        return (
+          <div className="bg-[#12151B] border border-white/[0.08] rounded-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-white/[0.08] space-y-4">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-2xl font-bold text-white flex items-center gap-2">
+                    <History className="w-5 h-5 text-[#FB923C]" />
+                    All History &amp; Logs ({filteredRows.length})
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Complete chronological log of FamPay deposits, match joins, and withdrawals
+                    with exact timestamps.
+                  </p>
+                </div>
+
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={historySearch}
+                    onChange={(e) => setHistorySearch(e.target.value)}
+                    placeholder="Search Name, UID, UPI, UTR, Mode..."
+                    className="w-full sm:w-64 pl-8 pr-3 py-2 text-xs rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: `All (${rows.length})` },
+                    { id: 'deposits', label: `Deposits (${depCount})` },
+                    { id: 'joins', label: `Match Joins (${joinCount})` },
+                    { id: 'withdrawals', label: `Withdrawals (${wdCount})` },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setHistoryFilter(f.id)}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                      historyFilter === f.id
+                        ? 'bg-[#F97316] text-white'
+                        : 'bg-[#0A0C0F] border border-white/10 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredRows.length === 0 ? (
+              <p className="py-12 text-center text-sm text-slate-400">
+                No history records match your current filter.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-white/[0.08] text-xs text-slate-400 text-left">
+                      <th className="py-3 px-4 font-medium">Type</th>
+                      <th className="py-3 px-3 font-medium">Player &amp; FF UID</th>
+                      <th className="py-3 px-3 font-medium">UPI ID / 12-Digit UTR</th>
+                      <th className="py-3 px-3 font-medium text-right">Amount / Coins</th>
+                      <th className="py-3 px-3 font-medium">Match Mode Joined</th>
+                      <th className="py-3 px-3 font-medium">Exact Date &amp; Time</th>
+                      <th className="py-3 px-4 font-medium text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.06]">
+                    {filteredRows.map((row) => {
+                      const statusCls =
+                        row.statusLabel === 'Approved' || row.statusLabel === 'Completed'
+                          ? 'text-emerald-400'
+                          : row.statusLabel === 'Rejected'
+                          ? 'text-red-400'
+                          : row.statusLabel === 'Refunded'
+                          ? 'text-sky-400'
+                          : 'text-amber-400';
+
+                      const typeCls =
+                        row.category === 'deposits'
+                          ? 'text-emerald-400'
+                          : row.category === 'withdrawals'
+                          ? 'text-[#FB923C]'
+                          : 'text-slate-200';
+
+                      return (
+                        <tr key={row.id} className="hover:bg-white/[0.02]">
+                          <td className={`py-3.5 px-4 text-xs font-semibold whitespace-nowrap ${typeCls}`}>
+                            {row.typeLabel}
+                          </td>
+                          <td className="py-3.5 px-3 min-w-[160px]">
+                            <p className="text-xs font-semibold text-white">{row.playerName}</p>
+                            <div className="inline-flex items-center gap-1.5 text-[11px] font-mono-num text-slate-400">
+                              <span>{row.ffUid ? `UID: ${row.ffUid}` : 'UID: —'}</span>
+                              {row.ffUid && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopy(row.ffUid, `huid_${row.id}`)}
+                                  className="text-[#FB923C] hover:underline"
+                                  title="Copy Free Fire UID"
+                                >
+                                  {copiedKey === `huid_${row.id}` ? 'Copied' : 'Copy'}
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-3 min-w-[190px] text-xs">
+                            {row.upiOrAccount && (
+                              <div className="flex items-center gap-1.5 font-mono-num text-slate-200">
+                                <span className="truncate max-w-[170px]">{row.upiOrAccount}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopy(row.upiOrAccount, `hupi_${row.id}`)}
+                                  className="text-[11px] text-[#FB923C] hover:underline shrink-0"
+                                >
+                                  {copiedKey === `hupi_${row.id}` ? 'Copied' : 'Copy'}
+                                </button>
+                              </div>
+                            )}
+                            {row.utr && (
+                              <div className="flex items-center gap-1.5 font-mono-num text-slate-300 mt-0.5">
+                                <span className="truncate max-w-[170px]">
+                                  {row.category === 'deposits' ? `UTR: ${row.utr}` : `Ref: ${row.utr}`}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopy(row.utr, `hutr_${row.id}`)}
+                                  className="text-[11px] text-[#FB923C] hover:underline shrink-0"
+                                >
+                                  {copiedKey === `hutr_${row.id}` ? 'Copied' : 'Copy'}
+                                </button>
+                              </div>
+                            )}
+                            {!row.upiOrAccount && !row.utr && (
+                              <span className="text-slate-600">—</span>
+                            )}
+                          </td>
+                          <td
+                            className={`py-3.5 px-3 text-right font-mono-num text-xs font-semibold whitespace-nowrap ${
+                              row.amountSign === '+' ? 'text-emerald-400' : 'text-white'
+                            }`}
+                          >
+                            {row.amountSign}₹{formatCoins(row.amount)}
+                            <span className="block text-[10px] font-normal text-slate-500">
+                              {formatCoins(row.amount)} Coins
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-3 min-w-[170px] text-xs">
+                            {row.modeLabel ? (
+                              <>
+                                <p className="font-medium text-[#FB923C]">{row.modeLabel}</p>
+                                <p className="text-[11px] text-slate-500 truncate max-w-[200px]">
+                                  {row.matchTitle}
+                                </p>
+                              </>
+                            ) : (
+                              <span className="text-slate-600">—</span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-3 text-[11px] font-mono-num text-slate-300 whitespace-nowrap">
+                            {formatExactDateTime(row.timestamp)}
+                          </td>
+                          <td className={`py-3.5 px-4 text-right text-xs font-semibold whitespace-nowrap ${statusCls}`}>
+                            {row.statusLabel}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* ─────────────── TAB 1: MATCHES & RESULTS ─────────────── */}
       {tab === 'matches' && (
