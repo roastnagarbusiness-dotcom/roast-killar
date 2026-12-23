@@ -25,6 +25,7 @@ import {
   getModeDisplayLabel,
 } from '../types';
 import {
+  AutoDepositResult,
   fetchPaymentSettings,
   fetchRoomCredentials,
   fetchTournamentLeaderboard,
@@ -572,7 +573,7 @@ export function DepositModal({
 }: {
   profile: UserProfile;
   onClose: () => void;
-  onSubmitted: () => void;
+  onSubmitted: (result: AutoDepositResult) => void;
 }) {
   const [settings, setSettings] = useState<PaymentSettings | null>(null);
   const [loadingSettings, setLoadingSettings] = useState(true);
@@ -689,16 +690,16 @@ export function DepositModal({
     }
     setSubmitting(true);
     try {
-      await submitDepositRequest(
+      const result = await submitDepositRequest(
         profile,
         numAmount,
         selectedApp,
         screenshot.dataUrl,
         screenshot.mimeType
       );
-      onSubmitted();
+      onSubmitted(result);
     } catch (err) {
-      setError(extractFriendlyError(err, 'Could not submit deposit request.'));
+      setError(extractFriendlyError(err, 'Could not submit deposit.'));
     } finally {
       setSubmitting(false);
     }
@@ -707,7 +708,7 @@ export function DepositModal({
   return (
     <ModalFrame
       title="Add Money / Deposit"
-      subtitle="₹1 = 1 Coin · Pay via PhonePe, Google Pay, or FamPay"
+      subtitle="₹1 = 1 Coin · Instant Auto-Approval after screenshot upload"
       onClose={onClose}
       maxWidth="max-w-xl"
     >
@@ -881,7 +882,7 @@ export function DepositModal({
               disabled={submitting || compressing}
               className="px-6 py-2.5 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-60 text-white"
             >
-              {submitting ? 'Submitting...' : 'Submit Deposit'}
+              {submitting ? 'Adding Coins...' : 'Submit Deposit'}
             </button>
           </div>
         </form>

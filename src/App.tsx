@@ -1,4 +1,4 @@
-import { Download, Search, Share2, ShieldCheck, Users, WifiOff, X } from 'lucide-react';
+import { CheckCircle2, Coins, Download, Search, Share2, ShieldCheck, Users, WifiOff, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BATTLEGROUND_MODES,
@@ -9,6 +9,7 @@ import {
   TournamentMode,
 } from './types';
 import {
+  AutoDepositResult,
   fetchPlayerRegistration,
   fetchTournaments,
   fetchWalletTransactions,
@@ -61,6 +62,7 @@ function ArenaShell() {
   const [roomTarget, setRoomTarget] = useState<Tournament | null>(null);
   const [resultsTarget, setResultsTarget] = useState<Tournament | null>(null);
   const [depositOpen, setDepositOpen] = useState(false);
+  const [depositSuccess, setDepositSuccess] = useState<AutoDepositResult | null>(null);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
@@ -764,12 +766,73 @@ function ArenaShell() {
         <DepositModal
           profile={profile}
           onClose={() => setDepositOpen(false)}
-          onSubmitted={() => {
+          onSubmitted={(result) => {
             setDepositOpen(false);
             setWalletRefreshSignal((n) => n + 1);
-            notify('Deposit request submitted! Coins will be added once approved.');
+            setDepositSuccess(result);
+            notify(
+              `Accepted! +${formatCoins(result.amount)} Coins added to your wallet balance.`
+            );
           }}
         />
+      )}
+
+      {depositSuccess && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Deposit Accepted"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDepositSuccess(null);
+          }}
+        >
+          <div className="w-full max-w-sm bg-[#12151B] border border-emerald-500/40 rounded-2xl shadow-2xl p-6 text-center space-y-4">
+            <div className="w-14 h-14 mx-auto rounded-full bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center text-emerald-400">
+              <CheckCircle2 className="w-8 h-8" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="font-display text-3xl font-extrabold tracking-wide text-white">
+                Deposit Accepted!
+              </h2>
+              <p className="text-sm text-slate-300 leading-relaxed">
+                <span className="font-mono-num font-bold text-emerald-400">
+                  ₹{formatCoins(depositSuccess.amount)} ({formatCoins(depositSuccess.amount)} Coins)
+                </span>{' '}
+                added instantly to your wallet via{' '}
+                <span className="font-semibold text-white">{depositSuccess.paymentApp}</span>.
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#1C1608] border border-amber-400/45 text-amber-200">
+              <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-gradient-to-br from-yellow-300 via-amber-400 to-yellow-600 text-[#1C1400] shrink-0">
+                <Coins className="w-3 h-3 stroke-[2.5]" />
+              </span>
+              <span className="text-xs text-amber-200/80">Updated Balance:</span>
+              <span className="font-mono-num text-sm font-bold text-amber-300">
+                {formatCoins(profile?.walletBalance ?? depositSuccess.newBalance)} Coins
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setDepositSuccess(null);
+                  setActiveView('tournaments');
+                }}
+                className="py-2.5 px-4 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white"
+              >
+                Join a Match
+              </button>
+              <button
+                type="button"
+                onClick={() => setDepositSuccess(null)}
+                className="py-2.5 px-4 text-xs font-semibold rounded-lg border border-white/15 text-slate-200 hover:bg-white/[0.06]"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {withdrawOpen && profile && (

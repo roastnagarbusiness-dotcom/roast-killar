@@ -217,7 +217,7 @@ service cloud.firestore {
         ]) &&
         isValidId(data.userId) &&
         isValidString(data.playerName, 1, 80) &&
-        isValidString(data.playerEmail, 3, 180) &&
+        isValidString(data.playerEmail, 0, 180) &&
         (!('playerFfUid' in data) || isValidString(data.playerFfUid, 0, 20)) &&
         (!('payerUpiId' in data) || isValidString(data.payerUpiId, 0, 100)) &&
         (!('paymentApp' in data) || isValidString(data.paymentApp, 0, 40)) &&
@@ -303,6 +303,31 @@ service cloud.firestore {
     // ───────────────────────────────────────────────────────────────
     // Cross-document helpers for atomic user debit operations
     // ───────────────────────────────────────────────────────────────
+    function isValidAutoDepositDoc(userId, txAfter) {
+      let depPath = /databases/$(database)/documents/deposits/$(txAfter.refId);
+      let depAfter = getAfter(depPath).data;
+      return !exists(depPath) &&
+        existsAfter(depPath) &&
+        depAfter.userId == userId &&
+        depAfter.status == 'approved' &&
+        depAfter.amount == txAfter.amount &&
+        depAfter.screenshotMediaId.size() >= 1;
+    }
+
+    function isValidAtomicAutoDepositCredit(userId, txId) {
+      let txPath = /databases/$(database)/documents/walletTransactions/$(txId);
+      let txAfter = getAfter(txPath).data;
+      return !exists(txPath) &&
+        existsAfter(txPath) &&
+        txAfter.userId == userId &&
+        txAfter.direction == 'credit' &&
+        txAfter.type == 'deposit' &&
+        txAfter.amount in [20, 40, 50, 100] &&
+        incoming().walletBalance == existing().walletBalance + txAfter.amount &&
+        isValidId(txAfter.refId) &&
+        isValidAutoDepositDoc(userId, txAfter);
+    }
+
     function isValidAtomicUserDebit(userId) {
       let txId = incoming().lastTxId;
       let txPath = /databases/$(database)/documents/walletTransactions/$(txId);
@@ -355,7 +380,14 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phoneNumber', 'ffUid', 'ffIgn', 'savedUpiId', 'updatedAt'])) ||
           (isOwner(userId) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['walletBalance', 'matchesPlayed', 'lastTxId', 'updatedAt']) &&
-            isValidAtomicUserDebit(userId))
+            ('lastTxId' in incoming()) &&
+            isValidId(incoming().lastTxId) &&
+            isValidAtomicUserDebit(userId)) ||
+          (isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['walletBalance', 'lastTxId', 'updatedAt']) &&
+            ('lastTxId' in incoming()) &&
+            isValidId(incoming().lastTxId) &&
+            isValidAtomicAutoDepositCredit(userId, incoming().lastTxId))
         );
       allow delete: if false;
     }
@@ -503,17 +535,30 @@ service cloud.firestore {
         isSignedIn() &&
         isValidDepositRequest(incoming()) &&
         incoming().userId == request.auth.uid &&
-        (!('email' in request.auth.token) || incoming().playerEmail.lower() == request.auth.token.email.lower()) &&
-        incoming().status == 'pending' &&
-        incoming().adminNote == '' &&
+        (!('email' in request.auth.token) || incoming().playerEmail == '' || incoming().playerEmail.lower() == request.auth.token.email.lower()) &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        (
-          incoming().screenshotMediaId == '' ||
-          (exists(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)) &&
-            get(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)).data.ownerId == request.auth.uid) ||
-          (existsAfter(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)) &&
-            getAfter(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)).data.ownerId == request.auth.uid)
+        incoming().updatedAt == request.time && (
+          (
+            incoming().status == 'pending' &&
+            incoming().adminNote == '' &&
+            (
+              incoming().screenshotMediaId == '' ||
+              (exists(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)) &&
+                get(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)).data.ownerId == request.auth.uid) ||
+              (existsAfter(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)) &&
+                getAfter(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)).data.ownerId == request.auth.uid)
+            )
+          ) ||
+          (
+            incoming().status == 'approved' &&
+            incoming().amount in [20, 40, 50, 100] &&
+            isValidId(incoming().screenshotMediaId) &&
+            existsAfter(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)) &&
+            getAfter(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)).data.ownerId == request.auth.uid &&
+            getAfter(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)).data.purpose == 'deposit_screenshot' &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.walletBalance ==
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.walletBalance + incoming().amount
+          )
         );
       allow update: if isValidId(depositId) &&
         isAdmin() &&
@@ -571,16 +616,26 @@ service cloud.firestore {
         isValidWalletTransaction(incoming()) &&
         incoming().createdAt == request.time && (
           isAdmin() || (
-            incoming().userId == request.auth.uid &&
-            incoming().direction == 'debit' && (
-              (incoming().type == 'entry_fee' &&
-                incoming().amount == get(/databases/$(database)/documents/tournaments/$(incoming().tournamentId)).data.entryFee &&
-                existsAfter(/databases/$(database)/documents/tournaments/$(incoming().tournamentId)/registrations/$(request.auth.uid))) ||
-              (incoming().type == 'withdrawal_hold' &&
-                incoming().amount >= 10 &&
-                existsAfter(/databases/$(database)/documents/withdrawals/$(incoming().refId)) &&
-                getAfter(/databases/$(database)/documents/withdrawals/$(incoming().refId)).data.amount == incoming().amount &&
-                getAfter(/databases/$(database)/documents/withdrawals/$(incoming().refId)).data.userId == request.auth.uid)
+            incoming().userId == request.auth.uid && (
+              (incoming().direction == 'debit' && (
+                (incoming().type == 'entry_fee' &&
+                  incoming().amount == get(/databases/$(database)/documents/tournaments/$(incoming().tournamentId)).data.entryFee &&
+                  existsAfter(/databases/$(database)/documents/tournaments/$(incoming().tournamentId)/registrations/$(request.auth.uid))) ||
+                (incoming().type == 'withdrawal_hold' &&
+                  incoming().amount >= 10 &&
+                  existsAfter(/databases/$(database)/documents/withdrawals/$(incoming().refId)) &&
+                  getAfter(/databases/$(database)/documents/withdrawals/$(incoming().refId)).data.amount == incoming().amount &&
+                  getAfter(/databases/$(database)/documents/withdrawals/$(incoming().refId)).data.userId == request.auth.uid)
+              )) ||
+              (incoming().direction == 'credit' &&
+                incoming().type == 'deposit' &&
+                incoming().amount in [20, 40, 50, 100] &&
+                isValidId(incoming().refId) &&
+                existsAfter(/databases/$(database)/documents/deposits/$(incoming().refId)) &&
+                getAfter(/databases/$(database)/documents/deposits/$(incoming().refId)).data.userId == request.auth.uid &&
+                getAfter(/databases/$(database)/documents/deposits/$(incoming().refId)).data.amount == incoming().amount &&
+                getAfter(/databases/$(database)/documents/deposits/$(incoming().refId)).data.status == 'approved' &&
+                getAfter(/databases/$(database)/documents/deposits/$(incoming().refId)).data.screenshotMediaId.size() >= 1)
             )
           )
         );

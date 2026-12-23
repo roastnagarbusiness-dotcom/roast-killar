@@ -40,7 +40,7 @@ import {
   WalletTransaction,
   WithdrawalRequest,
 } from '../types';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { makeSafeId } from './formatters';
 
 export async function ensureUserProfile(user: User): Promise<UserProfile> {
@@ -546,13 +546,20 @@ export async function joinTournamentAtomic(
   }
 }
 
+export interface AutoDepositResult {
+  depositId: string;
+  amount: number;
+  newBalance: number;
+  paymentApp: string;
+}
+
 export async function submitDepositRequest(
   userProfile: UserProfile,
   amount: number,
   paymentApp = 'PhonePe',
   screenshotDataUrl?: string,
   screenshotMimeType?: AllowedMimeType
-): Promise<string> {
+): Promise<AutoDepositResult> {
   const cleanAmount = Math.round(amount);
   const cleanApp = paymentApp.trim().slice(0, 40) || 'UPI App';
   if (cleanAmount < FIELD_LIMITS.DEPOSIT_MIN || cleanAmount > FIELD_LIMITS.DEPOSIT_MAX) {
@@ -560,39 +567,87 @@ export async function submitDepositRequest(
       `Deposit amount must be between ₹${FIELD_LIMITS.DEPOSIT_MIN} and ₹${FIELD_LIMITS.DEPOSIT_MAX}.`
     );
   }
+  if (!screenshotDataUrl || !screenshotMimeType) {
+    throw new Error('Please upload your payment screenshot before submitting.');
+  }
 
-  const hasScreenshot = Boolean(screenshotDataUrl && screenshotMimeType);
-  const mediaId = hasScreenshot ? makeSafeId('proof') : '';
+  const mediaId = makeSafeId('proof');
   const depositId = makeSafeId('dep');
+  const txId = makeSafeId('cr');
+
+  const uRef = doc(db, 'users', userProfile.uid);
+  const mediaRef = doc(db, 'media', mediaId);
+  const depRef = doc(db, 'deposits', depositId);
+  const txRef = doc(db, 'walletTransactions', txId);
+
   try {
-    const batch = writeBatch(db);
-    if (hasScreenshot && screenshotDataUrl && screenshotMimeType) {
-      batch.set(doc(db, 'media', mediaId), {
+    return await runTransaction(db, async (tx) => {
+      const uSnap = await tx.get(uRef);
+      if (!uSnap.exists()) {
+        throw new Error('Player wallet profile not found. Please sign out and sign in again.');
+      }
+      const uData = uSnap.data() as UserProfile;
+      const safeName = (uData.displayName || userProfile.displayName || 'Player')
+        .trim()
+        .slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX);
+      const safeEmail = (uData.email || userProfile.email || auth.currentUser?.email || '')
+        .trim()
+        .slice(0, 180);
+      const safeFfUid = (uData.ffUid || userProfile.ffUid || '')
+        .trim()
+        .slice(0, FIELD_LIMITS.FF_UID_MAX);
+      const nextBalance = (Number(uData.walletBalance) || 0) + cleanAmount;
+
+      tx.set(mediaRef, {
         ownerId: userProfile.uid,
         purpose: 'deposit_screenshot',
         mimeType: screenshotMimeType,
         dataUrl: screenshotDataUrl.slice(0, FIELD_LIMITS.MEDIA_DATA_URL_MAX),
         createdAt: serverTimestamp(),
       });
-    }
-    batch.set(doc(db, 'deposits', depositId), {
-      userId: userProfile.uid,
-      playerName: userProfile.displayName.slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX),
-      playerEmail: userProfile.email.slice(0, 180),
-      playerFfUid: (userProfile.ffUid || '').trim().slice(0, FIELD_LIMITS.FF_UID_MAX),
-      payerUpiId: '',
-      paymentApp: cleanApp,
-      amount: cleanAmount,
-      utr: '',
-      screenshotMediaId: mediaId,
-      status: 'pending',
-      adminNote: '',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+
+      tx.set(depRef, {
+        userId: userProfile.uid,
+        playerName: safeName,
+        playerEmail: safeEmail,
+        playerFfUid: safeFfUid,
+        payerUpiId: '',
+        paymentApp: cleanApp,
+        amount: cleanAmount,
+        utr: '',
+        screenshotMediaId: mediaId,
+        status: 'approved',
+        adminNote: 'Auto-approved (Screenshot uploaded)',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(txRef, {
+        userId: userProfile.uid,
+        type: 'deposit',
+        amount: cleanAmount,
+        direction: 'credit',
+        label: `Deposit Accepted · +${cleanAmount} Coins via ${cleanApp}`.slice(0, 140),
+        tournamentId: '',
+        refId: depositId,
+        createdAt: serverTimestamp(),
+      });
+
+      tx.update(uRef, {
+        walletBalance: nextBalance,
+        lastTxId: txId,
+        updatedAt: serverTimestamp(),
+      });
+
+      return {
+        depositId,
+        amount: cleanAmount,
+        newBalance: nextBalance,
+        paymentApp: cleanApp,
+      };
     });
-    await batch.commit();
-    return depositId;
   } catch (err) {
+    if (err instanceof Error && err.message.includes('wallet profile not found')) throw err;
     handleFirestoreError(err, OperationType.CREATE, `deposits/${depositId}`);
   }
 }
@@ -1054,7 +1109,7 @@ export function subscribeTournamentRegistrations(
 export async function fetchAllUsers(): Promise<UserProfile[]> {
   const path = 'users';
   try {
-    const q = query(collection(db, path), limit(200));
+    const q = query(collection(db, path), limit(500));
     const snap = await getDocs(q);
     return snap.docs
       .map((d) => d.data() as UserProfile)
@@ -1062,6 +1117,25 @@ export async function fetchAllUsers(): Promise<UserProfile[]> {
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
+}
+
+export function subscribeAllUsers(
+  onData: (users: UserProfile[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, 'users'), limit(500));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows = snap.docs
+        .map((d) => d.data() as UserProfile)
+        .sort((a, b) => (a.displayName || '').localeCompare(b.displayName || ''));
+      onData(rows);
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
 }
 
 export function subscribePublicStats(onData: (stats: PublicStats) => void): Unsubscribe {

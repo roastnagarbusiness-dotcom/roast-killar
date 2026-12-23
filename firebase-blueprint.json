@@ -185,7 +185,7 @@
     },
     "DepositRequest": {
       "title": "DepositRequest",
-      "description": "Player coin deposit request with payment app, amount, Free Fire UID, and optional screenshot reference (legacy UTR/payerUpiId supported).",
+      "description": "Player coin deposit record (supports instant auto-approval when screenshot is attached, plus legacy pending/manual approvals and UTR/payerUpiId).",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "maxLength": 128 },

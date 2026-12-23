@@ -57,6 +57,7 @@ import {
   seedStarterTournaments,
   sendCoinsToUserAtomic,
   subscribeAllDeposits,
+  subscribeAllUsers,
   subscribeAllWithdrawals,
   subscribeTournamentRegistrations,
   syncPublicRegisteredUsers,
@@ -77,6 +78,7 @@ import { ArenaImage } from './ArenaImage';
 
 type AdminTab =
   | 'matches'
+  | 'users'
   | 'joined'
   | 'history'
   | 'create'
@@ -105,7 +107,18 @@ export function AdminCommandPanel({
   const [soundEnabled, setSoundEnabled] = useState(true);
   const soundEnabledRef = useRef(true);
   const initializedDepsRef = useRef(false);
-  const seenPendingIdsRef = useRef<Set<string>>(new Set());
+  const seenDepositIdsRef = useRef<Set<string>>(new Set());
+
+  const triggerAlertVibration = useCallback(() => {
+    if (!soundEnabledRef.current || typeof navigator === 'undefined') return;
+    if (typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate([300, 100, 300]);
+      } catch {
+        // Device/browser blocked vibration
+      }
+    }
+  }, []);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
@@ -166,11 +179,15 @@ export function AdminCommandPanel({
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [loadingReq, setLoadingReq] = useState(false);
   const [reqFilter, setReqFilter] = useState<'pending' | 'all'>('pending');
+  const [depFilter, setDepFilter] = useState<'all' | 'approved' | 'pending'>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [adminNotes, setAdminNotes] = useState<Record<string, string>>({});
   const [previewMediaId, setPreviewMediaId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [livePopupDeposit, setLivePopupDeposit] = useState<DepositRequest | null>(null);
+  const [recentAutoAlerts, setRecentAutoAlerts] = useState<DepositRequest[]>([]);
+  const [allUsersSearch, setAllUsersSearch] = useState('');
+  const [allUsersSort, setAllUsersSort] = useState<'balance-desc' | 'balance-asc' | 'name'>('balance-desc');
 
   /* ── Create Tournament State ── */
   const [title, setTitle] = useState('');
@@ -264,33 +281,44 @@ export function AdminCommandPanel({
     }
   }, [showToast]);
 
-  // Real-time listeners for instant deposit alerts & withdraw updates
+  // Real-time listeners for instant auto-approved & pending deposit alerts + sound/vibration
   useEffect(() => {
     const unsubDeps = subscribeAllDeposits(
       (rows) => {
         setDeposits(rows);
-        const pendingIds = rows.filter((r) => r.status === 'pending').map((r) => r.id);
         if (!initializedDepsRef.current) {
           initializedDepsRef.current = true;
-          seenPendingIdsRef.current = new Set(pendingIds);
+          seenDepositIdsRef.current = new Set(rows.map((r) => r.id));
           return;
         }
-        let newestId: string | null = null;
-        for (const id of pendingIds) {
-          if (!seenPendingIdsRef.current.has(id)) {
-            if (!newestId) newestId = id;
-            seenPendingIdsRef.current.add(id);
+        const newlyAdded: DepositRequest[] = [];
+        for (const r of rows) {
+          if (!seenDepositIdsRef.current.has(r.id)) {
+            seenDepositIdsRef.current.add(r.id);
+            if (r.status === 'approved' || r.status === 'pending') {
+              newlyAdded.push(r);
+            }
           }
         }
-        if (newestId) {
+        if (newlyAdded.length > 0) {
+          const latest = newlyAdded[0];
           playDepositAlertChime();
-          const latest = rows.find((r) => r.id === newestId) || rows.find((r) => r.status === 'pending');
-          if (latest) {
-            setLivePopupDeposit(latest);
+          triggerAlertVibration();
+          setLivePopupDeposit(latest);
+          const autoApproved = newlyAdded.filter((d) => d.status === 'approved');
+          if (autoApproved.length > 0) {
+            setRecentAutoAlerts((prev) => {
+              const existingIds = new Set(prev.map((p) => p.id));
+              const fresh = autoApproved.filter((d) => !existingIds.has(d.id));
+              return [...fresh, ...prev].slice(0, 8);
+            });
           }
         }
         setLivePopupDeposit((prev) => {
           if (!prev) return null;
+          if (prev.status === 'approved') {
+            return rows.find((r) => r.id === prev.id) || prev;
+          }
           const stillPending = rows.find((r) => r.id === prev.id && r.status === 'pending');
           return stillPending || null;
         });
@@ -301,11 +329,16 @@ export function AdminCommandPanel({
       (rows) => setWithdrawals(rows),
       (err) => showToast('err', extractFriendlyError(err, 'Real-time withdraw listener error.'))
     );
+    const unsubUsers = subscribeAllUsers(
+      (rows) => setAllUsers(rows),
+      (err) => showToast('err', extractFriendlyError(err, 'Could not sync player balances.'))
+    );
     return () => {
       unsubDeps();
       unsubWds();
+      unsubUsers();
     };
-  }, [playDepositAlertChime, showToast]);
+  }, [playDepositAlertChime, triggerAlertVibration, showToast]);
 
   // Real-time listeners for joined players across recent/active matches
   const trackedTournamentsKey = tournaments
@@ -343,8 +376,7 @@ export function AdminCommandPanel({
 
   useEffect(() => {
     void loadPayments();
-    void loadUsers();
-  }, [loadPayments, loadUsers]);
+  }, [loadPayments]);
 
   // Keep public registeredUsers counter reconciled with real user docs
   useEffect(() => {
@@ -736,8 +768,13 @@ export function AdminCommandPanel({
     }
   }
 
+  const approvedDepCount = deposits.filter((d) => d.status === 'approved').length;
   const visibleDeposits =
-    reqFilter === 'pending' ? pendingDeposits : deposits;
+    depFilter === 'all'
+      ? deposits
+      : depFilter === 'approved'
+      ? deposits.filter((d) => d.status === 'approved')
+      : pendingDeposits;
   const visibleWithdrawals =
     reqFilter === 'pending' ? withdrawals.filter((w) => w.status === 'pending') : withdrawals;
 
@@ -773,6 +810,7 @@ export function AdminCommandPanel({
           {(
             [
               { id: 'matches', label: `Matches (${tournaments.length})` },
+              { id: 'users', label: `All Users / Players (${allUsers.length})` },
               {
                 id: 'joined',
                 label: 'Joined Players',
@@ -783,7 +821,7 @@ export function AdminCommandPanel({
               {
                 id: 'deposits',
                 label: 'Deposits',
-                badge: pendingDepCount,
+                badge: pendingDepCount || undefined,
               },
               {
                 id: 'withdraws',
@@ -817,7 +855,119 @@ export function AdminCommandPanel({
         </div>
       </div>
 
-      {/* Real-Time Instant Deposit Notification Alert Banner */}
+      {/* Real-Time Auto-Approved Deposit Alerts Banner */}
+      {recentAutoAlerts.length > 0 && (() => {
+        const usersByUid = new Map(allUsers.map((u) => [u.uid, u]));
+        return (
+          <div
+            role="alert"
+            className="bg-[#0F1814] border border-emerald-500/50 rounded-xl p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-400">
+                <Bell className="w-4 h-4" />
+                <span>
+                  New Auto-Approved Deposits ({recentAutoAlerts.length})
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSoundEnabled((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md border border-white/15 text-slate-200 hover:bg-white/[0.06]"
+                  title={soundEnabled ? 'Mute alert sound & vibration' : 'Enable alert sound & vibration'}
+                >
+                  {soundEnabled ? (
+                    <>
+                      <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+                      Sound &amp; Vibrate On
+                    </>
+                  ) : (
+                    <>
+                      <VolumeX className="w-3.5 h-3.5 text-slate-400" />
+                      Muted
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRecentAutoAlerts([])}
+                  className="px-2.5 py-1 text-[11px] font-medium rounded-md border border-white/15 text-slate-300 hover:bg-white/[0.06]"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+            <div className="space-y-2.5">
+              {recentAutoAlerts.map((dep) => {
+                const prof = usersByUid.get(dep.userId);
+                const ffUidDisplay = dep.playerFfUid || prof?.ffUid || '—';
+                return (
+                  <div
+                    key={dep.id}
+                    className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 p-3.5 rounded-lg bg-[#0A0C0F] border border-emerald-500/25"
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      {dep.screenshotMediaId && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMediaId(dep.screenshotMediaId)}
+                          className="w-16 h-16 rounded-lg overflow-hidden border border-white/15 bg-[#12151B] shrink-0 hover:border-emerald-400 transition-colors"
+                          title="Click to enlarge payment screenshot"
+                        >
+                          <ArenaImage
+                            mediaId={dep.screenshotMediaId}
+                            alt={`Payment screenshot from ${dep.playerName}`}
+                            className="w-full h-full object-cover"
+                          />
+                        </button>
+                      )}
+                      <div className="text-sm text-white min-w-0 space-y-1">
+                        <p className="leading-snug">
+                          <span className="font-semibold text-emerald-400">New Auto-Approved Deposit: </span>
+                          <span className="font-semibold">{dep.playerName}</span> added{' '}
+                          <span className="font-mono-num font-bold text-amber-300">
+                            ₹{formatCoins(dep.amount)} ({formatCoins(dep.amount)} Coins)
+                          </span>{' '}
+                          <span className="text-xs text-slate-300">
+                            via {dep.paymentApp || 'UPI App'}
+                          </span>
+                        </p>
+                        <p className="text-xs text-slate-400 font-mono-num">
+                          UID: {ffUidDisplay} · {formatExactDateTime(dep.createdAt)}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {dep.screenshotMediaId && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMediaId(dep.screenshotMediaId)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-white/15 text-slate-200 hover:bg-white/[0.06]"
+                        >
+                          <ImageIcon className="w-3.5 h-3.5" />
+                          View Proof
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRecentAutoAlerts((prev) => prev.filter((item) => item.id !== dep.id))
+                        }
+                        className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/15"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Real-Time Legacy Pending Deposit Notification Alert Banner */}
       {pendingDeposits.length > 0 && (() => {
         const usersByUid = new Map(allUsers.map((u) => [u.uid, u]));
         return (
@@ -925,21 +1075,34 @@ export function AdminCommandPanel({
         );
       })()}
 
-      {/* Live Popup Notification for Newly Submitted Deposit Requests */}
+      {/* Live Popup Notification for Newly Submitted Deposits (Auto-Approved or Pending) */}
       {livePopupDeposit && (() => {
         const usersByUid = new Map(allUsers.map((u) => [u.uid, u]));
         const prof = usersByUid.get(livePopupDeposit.userId);
         const ffUidDisplay = livePopupDeposit.playerFfUid || prof?.ffUid || '—';
+        const isAutoApproved = livePopupDeposit.status === 'approved';
         return (
           <div
             role="alertdialog"
-            aria-label="New deposit request notification"
-            className="fixed top-20 right-4 z-50 w-[calc(100%-2rem)] max-w-md bg-[#12151B] border-2 border-[#F97316] rounded-2xl shadow-2xl overflow-hidden"
+            aria-label="New deposit notification"
+            className={`fixed top-20 right-4 z-50 w-[calc(100%-2rem)] max-w-md bg-[#12151B] border-2 rounded-2xl shadow-2xl overflow-hidden ${
+              isAutoApproved ? 'border-emerald-500' : 'border-[#F97316]'
+            }`}
           >
-            <div className="px-4 py-2.5 bg-[#1E150E] border-b border-[#F97316]/30 flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#FB923C]">
+            <div
+              className={`px-4 py-2.5 border-b flex items-center justify-between gap-2 ${
+                isAutoApproved
+                  ? 'bg-[#0E1E17] border-emerald-500/30'
+                  : 'bg-[#1E150E] border-[#F97316]/30'
+              }`}
+            >
+              <span
+                className={`inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider ${
+                  isAutoApproved ? 'text-emerald-400' : 'text-[#FB923C]'
+                }`}
+              >
                 <Bell className="w-4 h-4" />
-                Live Deposit Notification
+                {isAutoApproved ? 'New Auto-Approved Deposit' : 'Live Deposit Notification'}
               </span>
               <button
                 type="button"
@@ -951,28 +1114,45 @@ export function AdminCommandPanel({
               </button>
             </div>
             <div className="p-4 space-y-3">
-              <p className="text-xs text-slate-100 leading-relaxed">
-                <span className="font-semibold text-[#FB923C]">New Deposit: </span>
-                <span className="font-semibold">{livePopupDeposit.playerName}</span>{' '}
-                <span className="font-mono-num text-slate-300">(UID: {ffUidDisplay})</span> sent{' '}
-                <span className="font-mono-num font-bold text-emerald-400">
-                  ₹{formatCoins(livePopupDeposit.amount)}
-                </span>{' '}
-                via{' '}
-                <span className="font-semibold text-white">
-                  {livePopupDeposit.paymentApp || 'UPI App'}
-                </span>
-                <span className="block text-[11px] font-mono-num text-slate-400 mt-1">
-                  {formatExactDateTime(livePopupDeposit.createdAt)}
-                  {livePopupDeposit.utr ? ` · UTR: ${livePopupDeposit.utr}` : ''}
-                </span>
-              </p>
+              {isAutoApproved ? (
+                <p className="text-xs text-slate-100 leading-relaxed">
+                  <span className="font-semibold text-emerald-400">New Auto-Approved Deposit: </span>
+                  <span className="font-semibold">{livePopupDeposit.playerName}</span> added{' '}
+                  <span className="font-mono-num font-bold text-amber-300">
+                    ₹{formatCoins(livePopupDeposit.amount)} ({formatCoins(livePopupDeposit.amount)} Coins)
+                  </span>{' '}
+                  via{' '}
+                  <span className="font-semibold text-white">
+                    {livePopupDeposit.paymentApp || 'UPI App'}
+                  </span>
+                  <span className="block text-[11px] font-mono-num text-slate-400 mt-1">
+                    UID: {ffUidDisplay} · {formatExactDateTime(livePopupDeposit.createdAt)}
+                  </span>
+                </p>
+              ) : (
+                <p className="text-xs text-slate-100 leading-relaxed">
+                  <span className="font-semibold text-[#FB923C]">New Deposit: </span>
+                  <span className="font-semibold">{livePopupDeposit.playerName}</span>{' '}
+                  <span className="font-mono-num text-slate-300">(UID: {ffUidDisplay})</span> sent{' '}
+                  <span className="font-mono-num font-bold text-emerald-400">
+                    ₹{formatCoins(livePopupDeposit.amount)}
+                  </span>{' '}
+                  via{' '}
+                  <span className="font-semibold text-white">
+                    {livePopupDeposit.paymentApp || 'UPI App'}
+                  </span>
+                  <span className="block text-[11px] font-mono-num text-slate-400 mt-1">
+                    {formatExactDateTime(livePopupDeposit.createdAt)}
+                    {livePopupDeposit.utr ? ` · UTR: ${livePopupDeposit.utr}` : ''}
+                  </span>
+                </p>
+              )}
 
               {livePopupDeposit.screenshotMediaId && (
                 <button
                   type="button"
                   onClick={() => setPreviewMediaId(livePopupDeposit.screenshotMediaId)}
-                  className="block w-full rounded-lg overflow-hidden border border-white/12 bg-[#0A0C0F] hover:border-[#F97316] transition-colors"
+                  className="block w-full rounded-lg overflow-hidden border border-white/12 bg-[#0A0C0F] hover:border-emerald-400 transition-colors"
                   title="Click to enlarge screenshot"
                 >
                   <ArenaImage
@@ -983,26 +1163,51 @@ export function AdminCommandPanel({
                 </button>
               )}
 
-              <div className="grid grid-cols-2 gap-2.5 pt-1">
-                <button
-                  type="button"
-                  disabled={busyId === livePopupDeposit.id}
-                  onClick={() => void handleDepositAction(livePopupDeposit, 'approve')}
-                  className="py-2.5 px-4 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white"
-                >
-                  {busyId === livePopupDeposit.id
-                    ? 'Processing...'
-                    : `Accept (+${formatCoins(livePopupDeposit.amount)} Coins)`}
-                </button>
-                <button
-                  type="button"
-                  disabled={busyId === livePopupDeposit.id}
-                  onClick={() => void handleDepositAction(livePopupDeposit, 'reject')}
-                  className="py-2.5 px-4 text-xs font-bold rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white"
-                >
-                  Reject
-                </button>
-              </div>
+              {isAutoApproved ? (
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  {livePopupDeposit.screenshotMediaId ? (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMediaId(livePopupDeposit.screenshotMediaId)}
+                      className="py-2.5 px-4 text-xs font-semibold rounded-lg border border-white/15 text-slate-200 hover:bg-white/[0.06]"
+                    >
+                      View Screenshot
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setLivePopupDeposit(null)}
+                    className={`py-2.5 px-4 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white ${
+                      livePopupDeposit.screenshotMediaId ? '' : 'col-span-2'
+                    }`}
+                  >
+                    Got It
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={busyId === livePopupDeposit.id}
+                    onClick={() => void handleDepositAction(livePopupDeposit, 'approve')}
+                    className="py-2.5 px-4 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white"
+                  >
+                    {busyId === livePopupDeposit.id
+                      ? 'Processing...'
+                      : `Accept (+${formatCoins(livePopupDeposit.amount)} Coins)`}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === livePopupDeposit.id}
+                    onClick={() => void handleDepositAction(livePopupDeposit, 'reject')}
+                    className="py-2.5 px-4 text-xs font-bold rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white"
+                  >
+                    Reject
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         );
@@ -1061,6 +1266,170 @@ export function AdminCommandPanel({
           </p>
         </div>
       </div>
+
+      {/* ─────────────── TAB 1A: ALL USERS / PLAYERS ─────────────── */}
+      {tab === 'users' && (() => {
+        const q = allUsersSearch.trim().toLowerCase();
+        const totalCoinsAcrossUsers = allUsers.reduce(
+          (sum, u) => sum + Math.max(0, Number(u.walletBalance) || 0),
+          0
+        );
+        const list = allUsers
+          .filter((u) => {
+            if (!q) return true;
+            return (
+              (u.displayName || '').toLowerCase().includes(q) ||
+              (u.email || '').toLowerCase().includes(q) ||
+              (u.ffUid || '').toLowerCase().includes(q) ||
+              (u.ffIgn || '').toLowerCase().includes(q) ||
+              (u.uid || '').toLowerCase().includes(q)
+            );
+          })
+          .sort((a, b) => {
+            if (allUsersSort === 'balance-desc') {
+              return (Number(b.walletBalance) || 0) - (Number(a.walletBalance) || 0);
+            }
+            if (allUsersSort === 'balance-asc') {
+              return (Number(a.walletBalance) || 0) - (Number(b.walletBalance) || 0);
+            }
+            return (a.displayName || '').localeCompare(b.displayName || '');
+          });
+
+        return (
+          <div className="bg-[#12151B] border border-white/[0.08] rounded-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-white/[0.08] space-y-4">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-2xl font-bold text-white flex items-center gap-2">
+                    <Users className="w-5 h-5 text-amber-400" />
+                    All Users / Players ({allUsers.length})
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Live directory of every registered player with their Name, Email, Free Fire UID,
+                    and exact current coin balance.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={allUsersSearch}
+                      onChange={(e) => setAllUsersSearch(e.target.value)}
+                      placeholder="Search Name, Email, FF UID..."
+                      className="w-56 pl-8 pr-3 py-2 text-xs rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
+                    />
+                  </div>
+                  <select
+                    aria-label="Sort players"
+                    value={allUsersSort}
+                    onChange={(e) =>
+                      setAllUsersSort(e.target.value as 'balance-desc' | 'balance-asc' | 'name')
+                    }
+                    className="px-3 py-2 text-xs rounded-lg bg-[#0A0C0F] border border-white/12 text-slate-200 focus:border-[#F97316]"
+                  >
+                    <option value="balance-desc">Highest Coins</option>
+                    <option value="balance-asc">Lowest Coins</option>
+                    <option value="name">Name (A–Z)</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => void loadUsers()}
+                    disabled={loadingUsers}
+                    className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-white/12 text-slate-300 hover:bg-white/[0.05]"
+                  >
+                    {loadingUsers ? 'Syncing...' : 'Refresh'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-6 text-xs pt-1 border-t border-white/[0.06]">
+                <div>
+                  <span className="text-slate-400">Showing: </span>
+                  <span className="font-mono-num font-semibold text-white">
+                    {list.length} / {allUsers.length} Players
+                  </span>
+                </div>
+                <div className="inline-flex items-center gap-1.5">
+                  <span className="text-slate-400">Total Coins Held by Players: </span>
+                  <Coins className="w-3.5 h-3.5 text-amber-400" />
+                  <span className="font-mono-num font-bold text-amber-300">
+                    {formatCoins(totalCoinsAcrossUsers)} Coins
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {list.length === 0 ? (
+              <p className="py-12 text-center text-sm text-slate-400">
+                {allUsers.length === 0
+                  ? 'No registered users found yet.'
+                  : `No players matched "${allUsersSearch}".`}
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-white/[0.08] text-xs text-slate-400 text-left">
+                      <th className="py-3 px-5 font-medium">Name</th>
+                      <th className="py-3 px-3 font-medium">Email</th>
+                      <th className="py-3 px-3 font-medium">Free Fire UID</th>
+                      <th className="py-3 px-3 font-medium text-right">Matches</th>
+                      <th className="py-3 px-5 font-medium text-right">Current Coin Balance</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.06]">
+                    {list.map((u) => (
+                      <tr key={u.uid} className="hover:bg-white/[0.02]">
+                        <td className="py-3.5 px-5 min-w-[160px]">
+                          <p className="text-xs font-semibold text-white">{u.displayName || 'Player'}</p>
+                          {u.ffIgn && (
+                            <p className="text-[11px] text-slate-500">IGN: {u.ffIgn}</p>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-3 text-xs text-slate-300 min-w-[190px]">
+                          {u.email || '—'}
+                        </td>
+                        <td className="py-3.5 px-3 whitespace-nowrap">
+                          {u.ffUid ? (
+                            <div className="inline-flex items-center gap-2">
+                              <span className="font-mono-num text-xs text-slate-200">{u.ffUid}</span>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopy(u.ffUid || '', `au_uid_${u.uid}`)}
+                                className="inline-flex items-center gap-0.5 text-[11px] text-[#FB923C] hover:underline"
+                                title="Copy Free Fire UID"
+                              >
+                                {copiedKey === `au_uid_${u.uid}` ? (
+                                  <Check className="w-3 h-3" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                                {copiedKey === `au_uid_${u.uid}` ? 'Copied' : 'Copy'}
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-slate-600">—</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-3 text-right font-mono-num text-xs text-slate-300 whitespace-nowrap">
+                          {u.matchesPlayed || 0}
+                        </td>
+                        <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#1C1608] border border-amber-400/40 font-mono-num text-xs font-bold text-amber-300">
+                            <Coins className="w-3.5 h-3.5 text-amber-400" />
+                            {formatCoins(u.walletBalance)} Coins
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* ─────────────── TAB 1C: ALL HISTORY & LOGS ─────────────── */}
       {tab === 'history' && (() => {
@@ -1958,21 +2327,30 @@ export function AdminCommandPanel({
             <div className="inline-flex items-center p-1 rounded-lg bg-[#12151B] border border-white/[0.08]">
               <button
                 type="button"
-                onClick={() => setReqFilter('pending')}
+                onClick={() => setDepFilter('all')}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
-                  reqFilter === 'pending' ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-white'
+                  depFilter === 'all' ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                Pending Only ({pendingDepCount})
+                All ({deposits.length})
               </button>
               <button
                 type="button"
-                onClick={() => setReqFilter('all')}
+                onClick={() => setDepFilter('approved')}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
-                  reqFilter === 'all' ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-white'
+                  depFilter === 'approved' ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                All History ({deposits.length})
+                Accepted ({approvedDepCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setDepFilter('pending')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
+                  depFilter === 'pending' ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Pending ({pendingDepCount})
               </button>
             </div>
             <button
@@ -1989,13 +2367,12 @@ export function AdminCommandPanel({
             <div className="px-5 py-4 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="font-display text-2xl font-bold text-white">
-                  Pending Deposits &amp; Verification Queue
+                  Deposits &amp; Auto-Approval Log
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Verify the payment in your PhonePe, Google Pay, or FamPay app, then click{' '}
-                  <span className="text-emerald-400 font-semibold">Accept</span> to credit 1 Rupee =
-                  1 Coin automatically or <span className="text-red-400 font-semibold">Reject</span>{' '}
-                  (0 coins added).
+                  Deposits with a payment screenshot are{' '}
+                  <span className="text-emerald-400 font-semibold">automatically accepted</span> (₹1
+                  = 1 Coin) and appear here instantly with their screenshot for verification.
                 </p>
               </div>
               <button
@@ -2005,8 +2382,8 @@ export function AdminCommandPanel({
               >
                 {soundEnabled ? (
                   <>
-                    <Volume2 className="w-3.5 h-3.5 text-[#FB923C]" />
-                    Alert Sound On
+                    <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+                    Sound &amp; Vibrate On
                   </>
                 ) : (
                   <>
@@ -2018,7 +2395,8 @@ export function AdminCommandPanel({
             </div>
             {visibleDeposits.length === 0 ? (
               <p className="py-10 text-center text-sm text-slate-400">
-                No {reqFilter === 'pending' ? 'pending ' : ''}deposit requests.
+                No {depFilter === 'all' ? '' : depFilter === 'approved' ? 'accepted ' : 'pending '}
+                deposit records.
               </p>
             ) : (
               <div className="divide-y divide-white/[0.06]">
