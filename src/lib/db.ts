@@ -89,7 +89,6 @@ export async function updatePlayerProfile(
   uid: string,
   updates: {
     displayName: string;
-    phoneNumber?: string;
     ffUid: string;
     ffIgn: string;
     savedUpiId: string;
@@ -99,10 +98,6 @@ export async function updatePlayerProfile(
   try {
     await updateDoc(doc(db, 'users', uid), {
       displayName: updates.displayName.trim().slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX),
-      phoneNumber: (updates.phoneNumber || '')
-        .trim()
-        .replace(/[^0-9+\-\s]/g, '')
-        .slice(0, FIELD_LIMITS.PHONE_MAX),
       ffUid: updates.ffUid.trim().replace(/[^0-9]/g, '').slice(0, FIELD_LIMITS.FF_UID_MAX),
       ffIgn: updates.ffIgn.trim().slice(0, FIELD_LIMITS.FF_IGN_MAX),
       savedUpiId: updates.savedUpiId.trim().slice(0, FIELD_LIMITS.UPI_ID_MAX),

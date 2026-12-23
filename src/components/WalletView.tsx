@@ -40,7 +40,6 @@ export function WalletView({
   const [loading, setLoading] = useState(false);
 
   const [displayName, setDisplayName] = useState('');
-  const [phoneNumber, setPhoneNumber] = useState('');
   const [ffUid, setFfUid] = useState('');
   const [ffIgn, setFfIgn] = useState('');
   const [savedUpiId, setSavedUpiId] = useState('');
@@ -51,7 +50,6 @@ export function WalletView({
   useEffect(() => {
     if (!profile) return;
     setDisplayName(profile.displayName || '');
-    setPhoneNumber(profile.phoneNumber || '');
     setFfUid(profile.ffUid || '');
     setFfIgn(profile.ffIgn || '');
     setSavedUpiId(profile.savedUpiId || '');
@@ -87,7 +85,6 @@ export function WalletView({
     try {
       await updatePlayerProfile(profile.uid, {
         displayName: displayName || profile.displayName,
-        phoneNumber,
         ffUid,
         ffIgn,
         savedUpiId,
@@ -355,24 +352,6 @@ export function WalletView({
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               className="w-full px-3 py-2 text-sm rounded-lg bg-[#0A0C0F] border border-white/12 text-white focus:border-[#F97316]"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="prof-phone" className="block text-xs font-medium text-slate-300 mb-1">
-              Phone Number
-            </label>
-            <input
-              id="prof-phone"
-              type="tel"
-              inputMode="tel"
-              maxLength={FIELD_LIMITS.PHONE_MAX}
-              value={phoneNumber}
-              onChange={(e) =>
-                setPhoneNumber(e.target.value.replace(/[^0-9+\-\s]/g, '').slice(0, FIELD_LIMITS.PHONE_MAX))
-              }
-              placeholder="e.g. 9876543210"
-              className="w-full px-3 py-2 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
             />
           </div>
 
