@@ -8,9 +8,10 @@ export type ActiveView = 'tournaments' | 'my-matches' | 'wallet' | 'command';
 interface HeaderProps {
   activeView: ActiveView;
   onNavigate: (view: ActiveView) => void;
+  onOpenSupport: () => void;
 }
 
-export function Header({ activeView, onNavigate }: HeaderProps) {
+export function Header({ activeView, onNavigate, onOpenSupport }: HeaderProps) {
   const { user, profile, isAdmin, signingIn, signInWithGoogle, logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -65,6 +66,13 @@ export function Header({ activeView, onNavigate }: HeaderProps) {
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => onOpenSupport()}
+            className="py-1 text-sm font-medium text-slate-400 hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
+          >
+            Support
+          </button>
         </nav>
 
         {/* Zone 3: Single primary action */}
@@ -129,6 +137,16 @@ export function Header({ activeView, onNavigate }: HeaderProps) {
               {item.label}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => {
+              setMobileOpen(false);
+              onOpenSupport();
+            }}
+            className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-slate-300 hover:bg-white/5 hover:text-white transition-colors"
+          >
+            Support / Help & Contact
+          </button>
           <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-3">
             {user && profile ? (
               <>

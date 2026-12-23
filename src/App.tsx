@@ -30,6 +30,7 @@ import {
   WithdrawModal,
 } from './components/Modals';
 import { InstallAppModal, OFFICIAL_APP_URL } from './components/InstallAppModal';
+import { SupportModal } from './components/SupportModal';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 
 function ArenaShell() {
@@ -56,6 +57,7 @@ function ArenaShell() {
   const [depositOpen, setDepositOpen] = useState(false);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
+  const [supportOpen, setSupportOpen] = useState(false);
 
   const pwa = usePWAInstall();
   const isOnline = useOnlineStatus();
@@ -203,7 +205,11 @@ function ArenaShell() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#0A0C0F] text-[#F1F5F9]">
-      <Header activeView={activeView} onNavigate={setActiveView} />
+      <Header
+        activeView={activeView}
+        onNavigate={setActiveView}
+        onOpenSupport={() => setSupportOpen(true)}
+      />
 
       {/* Global feedback banners */}
       {authError && (
@@ -602,6 +608,13 @@ function ArenaShell() {
               <Share2 className="w-3.5 h-3.5 text-[#FB923C]" />
               Share App
             </button>
+            <button
+              type="button"
+              onClick={() => setSupportOpen(true)}
+              className="hover:text-slate-200 transition-colors"
+            >
+              Support
+            </button>
             <span>© 2026 ROAST KILLAR</span>
           </div>
         </div>
@@ -677,6 +690,8 @@ function ArenaShell() {
           onClose={() => setInstallOpen(false)}
         />
       )}
+
+      {supportOpen && <SupportModal onClose={() => setSupportOpen(false)} />}
 
       {!isOnline && (
         <div className="fixed bottom-5 left-5 z-50 inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-amber-600/95 text-white text-xs font-medium shadow-xl">
