@@ -1002,6 +1002,27 @@ export function subscribePendingDepositCount(onCount: (count: number) => void): 
   );
 }
 
+export function subscribeTournamentRegistrations(
+  tournamentId: string,
+  onData: (rows: Registration[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'tournaments', tournamentId, 'registrations'),
+    orderBy('slotNumber', 'asc'),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => d.data() as Registration));
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
 export async function fetchAllUsers(): Promise<UserProfile[]> {
   const path = 'users';
   try {
@@ -1148,48 +1169,48 @@ export async function seedStarterTournaments(adminUid: string): Promise<void> {
     totalSlots: number;
   }> = [
     {
-      title: 'Bermuda Night Drop — Solo Clash',
-      mapName: 'Bermuda',
-      mode: 'Solo',
-      bannerIdx: 0,
-      offsetHours: 3,
-      entryFee: 30,
-      prizePool: 1200,
-      perKillPrize: 15,
-      totalSlots: 48,
+      title: 'Lone Wolf Headshot Duel — 1v1',
+      mapName: 'Iron Cage',
+      mode: 'Lone Wolf (1v1)',
+      bannerIdx: 1,
+      offsetHours: 2,
+      entryFee: 20,
+      prizePool: 35,
+      perKillPrize: 0,
+      totalSlots: 2,
     },
     {
-      title: 'Warehouse Showdown — Clash Squad 4v4',
+      title: 'Clash Squad Showdown — 1v1 Custom',
       mapName: 'Bermuda (CS)',
-      mode: 'Clash Squad 4v4',
+      mode: 'Custom 1v1',
+      bannerIdx: 2,
+      offsetHours: 4,
+      entryFee: 30,
+      prizePool: 50,
+      perKillPrize: 0,
+      totalSlots: 2,
+    },
+    {
+      title: 'Warehouse Clash Squad — 4v4',
+      mapName: 'Bermuda (CS)',
+      mode: 'Clash Squad (4v4)',
       bannerIdx: 1,
       offsetHours: 6,
       entryFee: 50,
-      prizePool: 400,
+      prizePool: 360,
       perKillPrize: 0,
       totalSlots: 8,
     },
     {
-      title: 'Purgatory Bridge Cup — Duo',
-      mapName: 'Purgatory',
-      mode: 'Duo',
-      bannerIdx: 2,
+      title: 'Bermuda Full Map — Battle Royale',
+      mapName: 'Bermuda',
+      mode: 'Bermuda Full Map',
+      bannerIdx: 0,
       offsetHours: 20,
-      entryFee: 40,
-      prizePool: 1600,
-      perKillPrize: 20,
-      totalSlots: 48,
-    },
-    {
-      title: 'Kalahari Desert Storm — Squad',
-      mapName: 'Kalahari',
-      mode: 'Squad',
-      bannerIdx: 3,
-      offsetHours: 28,
-      entryFee: 60,
-      prizePool: 2500,
-      perKillPrize: 25,
-      totalSlots: 48,
+      entryFee: 30,
+      prizePool: 1200,
+      perKillPrize: 15,
+      totalSlots: 45,
     },
   ];
 

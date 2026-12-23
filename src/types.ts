@@ -1,6 +1,17 @@
 import { Timestamp } from 'firebase/firestore';
 
-export type TournamentMode = 'Solo' | 'Duo' | 'Squad' | 'Clash Squad 4v4' | 'Lone Wolf';
+export type TournamentMode =
+  | 'Lone Wolf (1v1)'
+  | 'Custom 1v1'
+  | 'Custom 2v2'
+  | 'Custom 3v3'
+  | 'Clash Squad (4v4)'
+  | 'Bermuda Full Map'
+  | 'Solo'
+  | 'Duo'
+  | 'Squad'
+  | 'Clash Squad 4v4'
+  | 'Lone Wolf';
 export type TournamentStatus = 'upcoming' | 'live' | 'completed' | 'cancelled';
 export type RequestStatus = 'pending' | 'approved' | 'rejected';
 export type PayoutStatus = 'pending' | 'paid' | 'no_prize' | 'refunded';
@@ -215,6 +226,88 @@ export const BUILT_IN_BANNERS: Array<{ id: string; label: string; mapName: strin
     url: '/src/assets/images/tournament_kalahari_1797962385738.jpg',
   },
 ];
+
+export interface BattlegroundModeConfig {
+  id: TournamentMode;
+  label: string;
+  shortLabel: string;
+  slotsLabel: string;
+  defaultSlots: number;
+  allowedSlots: number[];
+  defaultMap: string;
+  bannerUrl: string;
+}
+
+export const BATTLEGROUND_MODES: BattlegroundModeConfig[] = [
+  {
+    id: 'Lone Wolf (1v1)',
+    label: 'Lone Wolf (1v1)',
+    shortLabel: 'Lone Wolf 1v1',
+    slotsLabel: '2 players max',
+    defaultSlots: 2,
+    allowedSlots: [2],
+    defaultMap: 'Iron Cage',
+    bannerUrl: BUILT_IN_BANNERS[1].url,
+  },
+  {
+    id: 'Custom 1v1',
+    label: 'Custom 1v1 (Clash Squad)',
+    shortLabel: 'CS 1v1',
+    slotsLabel: '2 players max',
+    defaultSlots: 2,
+    allowedSlots: [2],
+    defaultMap: 'Bermuda (CS)',
+    bannerUrl: BUILT_IN_BANNERS[2].url,
+  },
+  {
+    id: 'Custom 2v2',
+    label: 'Custom 2v2 (Clash Squad)',
+    shortLabel: 'CS 2v2',
+    slotsLabel: '4 players max',
+    defaultSlots: 4,
+    allowedSlots: [4],
+    defaultMap: 'Bermuda (CS)',
+    bannerUrl: BUILT_IN_BANNERS[3].url,
+  },
+  {
+    id: 'Custom 3v3',
+    label: 'Custom 3v3 (Clash Squad)',
+    shortLabel: 'CS 3v3',
+    slotsLabel: '6 players max',
+    defaultSlots: 6,
+    allowedSlots: [6],
+    defaultMap: 'Purgatory (CS)',
+    bannerUrl: BUILT_IN_BANNERS[2].url,
+  },
+  {
+    id: 'Clash Squad (4v4)',
+    label: 'Clash Squad (4v4)',
+    shortLabel: 'CS 4v4',
+    slotsLabel: '8 players max',
+    defaultSlots: 8,
+    allowedSlots: [8],
+    defaultMap: 'Bermuda (CS)',
+    bannerUrl: BUILT_IN_BANNERS[1].url,
+  },
+  {
+    id: 'Bermuda Full Map',
+    label: 'Bermuda Full Map (Battle Royale)',
+    shortLabel: 'Bermuda 45',
+    slotsLabel: '45–48 players max',
+    defaultSlots: 45,
+    allowedSlots: [45, 48],
+    defaultMap: 'Bermuda',
+    bannerUrl: BUILT_IN_BANNERS[0].url,
+  },
+];
+
+export function getModeConfig(mode: TournamentMode): BattlegroundModeConfig | undefined {
+  return BATTLEGROUND_MODES.find((m) => m.id === mode);
+}
+
+export function getModeDisplayLabel(mode: TournamentMode): string {
+  return getModeConfig(mode)?.label ?? mode;
+}
 
 export const DEFAULT_MATCH_RULES = `1. No hacks, scripts, config files, panels, or third-party injectors allowed.
 2. No teaming up with enemy players or squads.

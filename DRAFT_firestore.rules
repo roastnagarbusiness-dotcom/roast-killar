@@ -125,7 +125,19 @@ service cloud.firestore {
         ]) &&
         isValidString(data.title, 3, 100) &&
         isValidString(data.mapName, 1, 40) &&
-        data.mode in ['Solo', 'Duo', 'Squad', 'Clash Squad 4v4', 'Lone Wolf'] &&
+        data.mode in [
+          'Lone Wolf (1v1)',
+          'Custom 1v1',
+          'Custom 2v2',
+          'Custom 3v3',
+          'Clash Squad (4v4)',
+          'Bermuda Full Map',
+          'Solo',
+          'Duo',
+          'Squad',
+          'Clash Squad 4v4',
+          'Lone Wolf'
+        ] &&
         isValidString(data.thumbnailUrl, 0, 300) &&
         isValidString(data.thumbnailMediaId, 0, 128) &&
         data.startTime is timestamp &&

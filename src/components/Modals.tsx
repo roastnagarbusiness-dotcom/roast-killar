@@ -22,6 +22,7 @@ import {
   RoomCredentials,
   Tournament,
   UserProfile,
+  getModeDisplayLabel,
 } from '../types';
 import {
   fetchPaymentSettings,
@@ -115,7 +116,7 @@ export function RulesModal({
   return (
     <ModalFrame
       title={tournament.title}
-      subtitle={`${tournament.mapName} · ${tournament.mode} · ${formatMatchDate(
+      subtitle={`${tournament.mapName} · ${getModeDisplayLabel(tournament.mode)} · ${formatMatchDate(
         tournament.startTime
       )} at ${formatMatchTime(tournament.startTime)}`}
       onClose={onClose}

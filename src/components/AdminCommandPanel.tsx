@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  BATTLEGROUND_MODES,
   BUILT_IN_BANNERS,
   DEFAULT_FAMPAY_UPI,
   DEFAULT_MATCH_RULES,
@@ -29,6 +30,8 @@ import {
   TournamentMode,
   UserProfile,
   WithdrawalRequest,
+  getModeConfig,
+  getModeDisplayLabel,
 } from '../types';
 import {
   approveDepositAtomic,
@@ -51,6 +54,7 @@ import {
   sendCoinsToUserAtomic,
   subscribeAllDeposits,
   subscribeAllWithdrawals,
+  subscribeTournamentRegistrations,
   updateTournamentStatus,
 } from '../lib/db';
 import { extractFriendlyError } from '../lib/firebase';
@@ -65,7 +69,7 @@ import {
 import { CompressedImage, compressImageFile } from '../lib/imageUtils';
 import { ArenaImage } from './ArenaImage';
 
-type AdminTab = 'matches' | 'create' | 'deposits' | 'withdraws' | 'send-coins' | 'payments';
+type AdminTab = 'matches' | 'joined' | 'create' | 'deposits' | 'withdraws' | 'send-coins' | 'payments';
 
 interface AdminCommandPanelProps {
   adminUid: string;
@@ -113,8 +117,8 @@ export function AdminCommandPanel({
   /* ── Create Tournament State ── */
   const [title, setTitle] = useState('');
   const [mapName, setMapName] = useState('Bermuda');
-  const [mode, setMode] = useState<TournamentMode>('Squad');
-  const [selectedBannerUrl, setSelectedBannerUrl] = useState(BUILT_IN_BANNERS[0].url);
+  const [mode, setMode] = useState<TournamentMode>('Bermuda Full Map');
+  const [selectedBannerUrl, setSelectedBannerUrl] = useState(BATTLEGROUND_MODES[5].bannerUrl);
   const [customThumb, setCustomThumb] = useState<CompressedImage | null>(null);
   const [startLocal, setStartLocal] = useState(() =>
     toDateTimeLocalInput(new Date(Date.now() + 2 * 3600 * 1000))
@@ -122,7 +126,7 @@ export function AdminCommandPanel({
   const [entryFee, setEntryFee] = useState('30');
   const [prizePool, setPrizePool] = useState('1200');
   const [perKillPrize, setPerKillPrize] = useState('15');
-  const [totalSlots, setTotalSlots] = useState('48');
+  const [totalSlots, setTotalSlots] = useState('45');
   const [rules, setRules] = useState(DEFAULT_MATCH_RULES);
   const [initRoomId, setInitRoomId] = useState('');
   const [initRoomPass, setInitRoomPass] = useState('');
@@ -149,6 +153,12 @@ export function AdminCommandPanel({
   const [playersRegs, setPlayersRegs] = useState<Registration[]>([]);
   const [loadingPlayers, setLoadingPlayers] = useState(false);
   const [refundingUid, setRefundingUid] = useState<string | null>(null);
+
+  /* ── Live All Joined Players State ── */
+  const [regsByTid, setRegsByTid] = useState<Record<string, Registration[]>>({});
+  const [joinedSearch, setJoinedSearch] = useState('');
+  const [joinedModeFilter, setJoinedModeFilter] = useState<string>('ALL');
+  const [refundingKey, setRefundingKey] = useState<string | null>(null);
 
   /* ── Send Coins to Winner State ── */
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
@@ -207,6 +217,40 @@ export function AdminCommandPanel({
     };
   }, [showToast]);
 
+  // Real-time listeners for joined players across recent/active matches
+  const trackedTournamentsKey = tournaments
+    .slice(0, 25)
+    .map((t) => t.id)
+    .join(',');
+
+  useEffect(() => {
+    const ids = trackedTournamentsKey ? trackedTournamentsKey.split(',') : [];
+    if (ids.length === 0) {
+      setRegsByTid({});
+      return;
+    }
+    const idSet = new Set(ids);
+    setRegsByTid((prev) => {
+      const next: Record<string, Registration[]> = {};
+      for (const key of Object.keys(prev)) {
+        if (idSet.has(key)) next[key] = prev[key];
+      }
+      return next;
+    });
+    const unsubs = ids.map((tid) =>
+      subscribeTournamentRegistrations(
+        tid,
+        (rows) => {
+          setRegsByTid((prev) => ({ ...prev, [tid]: rows }));
+        },
+        (err) => showToast('err', extractFriendlyError(err, 'Could not sync joined players.'))
+      )
+    );
+    return () => {
+      unsubs.forEach((unsub) => unsub());
+    };
+  }, [trackedTournamentsKey, showToast]);
+
   useEffect(() => {
     void loadPayments();
   }, [loadPayments]);
@@ -220,6 +264,22 @@ export function AdminCommandPanel({
   const pendingDeposits = deposits.filter((d) => d.status === 'pending');
   const pendingDepCount = pendingDeposits.length;
   const pendingWdCount = withdrawals.filter((w) => w.status === 'pending').length;
+
+  const tournamentById = new Map(tournaments.map((t) => [t.id, t]));
+  const allJoinedEntries = Object.entries(regsByTid)
+    .flatMap(([tid, regs]) => {
+      const t = tournamentById.get(tid);
+      if (!t) return [];
+      return regs.map((reg) => ({ tournament: t, reg }));
+    })
+    .sort((a, b) => {
+      const msA = a.reg.createdAt?.toMillis?.() ?? 0;
+      const msB = b.reg.createdAt?.toMillis?.() ?? 0;
+      return msB - msA;
+    });
+  const activeJoinedCount = allJoinedEntries.filter(
+    (entry) => entry.reg.payoutStatus !== 'refunded'
+  ).length;
 
   async function handleCopy(text: string, key: string) {
     const ok = await copyToClipboard(text);
@@ -242,6 +302,18 @@ export function AdminCommandPanel({
       setCustomThumb(compressed);
     } catch (err) {
       showToast('err', extractFriendlyError(err, 'Failed to process thumbnail.'));
+    }
+  }
+
+  function handleModeSelect(nextMode: TournamentMode) {
+    setMode(nextMode);
+    const cfg = getModeConfig(nextMode);
+    if (cfg) {
+      setTotalSlots(String(cfg.defaultSlots));
+      setMapName(cfg.defaultMap);
+      if (!customThumb) {
+        setSelectedBannerUrl(cfg.bannerUrl);
+      }
     }
   }
 
@@ -407,6 +479,20 @@ export function AdminCommandPanel({
       showToast('err', extractFriendlyError(err, 'Could not refund player.'));
     } finally {
       setRefundingUid(null);
+    }
+  }
+
+  async function handleRefundFromList(tournament: Tournament, reg: Registration) {
+    const key = `${tournament.id}_${reg.userId}`;
+    setRefundingKey(key);
+    try {
+      await refundPlayerEntryAtomic(tournament, reg);
+      await onRefreshTournaments();
+      showToast('ok', `Refunded ₹${formatCoins(reg.entryPaid)} to ${reg.ffIgn}'s wallet.`);
+    } catch (err) {
+      showToast('err', extractFriendlyError(err, 'Could not refund player.'));
+    } finally {
+      setRefundingKey(null);
     }
   }
 
@@ -586,6 +672,11 @@ export function AdminCommandPanel({
           {(
             [
               { id: 'matches', label: `Matches (${tournaments.length})` },
+              {
+                id: 'joined',
+                label: 'Joined Players',
+                badge: activeJoinedCount,
+              },
               { id: 'create', label: 'Create' },
               {
                 id: 'deposits',
@@ -786,7 +877,7 @@ export function AdminCommandPanel({
                       <td className="py-3.5 px-5 min-w-[220px]">
                         <p className="text-white font-medium leading-snug">{t.title}</p>
                         <p className="text-xs text-slate-400 mt-0.5">
-                          {t.mapName} · {t.mode} ·{' '}
+                          {t.mapName} · {getModeDisplayLabel(t.mode)} ·{' '}
                           <span className={t.roomReleased ? 'text-emerald-400' : 'text-amber-400'}>
                             {t.roomReleased ? 'Room set' : 'Room pending'}
                           </span>
@@ -880,6 +971,159 @@ export function AdminCommandPanel({
         </div>
       )}
 
+      {/* ─────────────── TAB 1B: LIVE JOINED PLAYERS ─────────────── */}
+      {tab === 'joined' && (() => {
+        const q = joinedSearch.trim().toLowerCase();
+        const filteredJoined = allJoinedEntries.filter(({ tournament, reg }) => {
+          if (joinedModeFilter !== 'ALL' && tournament.mode !== joinedModeFilter) {
+            return false;
+          }
+          if (!q) return true;
+          return (
+            reg.ffIgn.toLowerCase().includes(q) ||
+            reg.ffUid.toLowerCase().includes(q) ||
+            reg.playerName.toLowerCase().includes(q) ||
+            tournament.title.toLowerCase().includes(q) ||
+            getModeDisplayLabel(tournament.mode).toLowerCase().includes(q)
+          );
+        });
+
+        return (
+          <div className="bg-[#12151B] border border-white/[0.08] rounded-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-white/[0.08] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-2xl font-bold text-white flex items-center gap-2">
+                  <Users className="w-5 h-5 text-[#FB923C]" />
+                  Joined Players ({activeJoinedCount} Active)
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Live feed showing every player&apos;s Game UID, In-Game Name, and chosen mode as
+                  soon as they join.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={joinedSearch}
+                    onChange={(e) => setJoinedSearch(e.target.value)}
+                    placeholder="Search IGN, UID, or match..."
+                    className="w-56 pl-8 pr-3 py-2 text-xs rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
+                  />
+                </div>
+                <select
+                  aria-label="Filter joined players by mode"
+                  value={joinedModeFilter}
+                  onChange={(e) => setJoinedModeFilter(e.target.value)}
+                  className="px-3 py-2 text-xs rounded-lg bg-[#0A0C0F] border border-white/12 text-slate-200 focus:border-[#F97316]"
+                >
+                  <option value="ALL">All Modes</option>
+                  {BATTLEGROUND_MODES.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {filteredJoined.length === 0 ? (
+              <p className="py-12 text-center text-sm text-slate-400">
+                {allJoinedEntries.length === 0
+                  ? 'No players have joined any match yet. New entries will appear here instantly.'
+                  : 'No joined players match your current filter.'}
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-white/[0.08] text-xs text-slate-400 text-left">
+                      <th className="py-3 px-5 font-medium">In-Game Name</th>
+                      <th className="py-3 px-3 font-medium">Game UID</th>
+                      <th className="py-3 px-3 font-medium">Chosen Mode</th>
+                      <th className="py-3 px-3 font-medium">Match / Slot</th>
+                      <th className="py-3 px-3 font-medium text-right">Entry</th>
+                      <th className="py-3 px-3 font-medium">Joined</th>
+                      <th className="py-3 px-5 font-medium text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.06]">
+                    {filteredJoined.map(({ tournament, reg }) => {
+                      const rowKey = `${tournament.id}_${reg.userId}`;
+                      const isRefunded = reg.payoutStatus === 'refunded';
+                      const isPaid = reg.payoutStatus === 'paid';
+                      return (
+                        <tr key={rowKey} className="hover:bg-white/[0.02]">
+                          <td className="py-3.5 px-5 min-w-[160px]">
+                            <p className="text-white font-semibold text-xs">{reg.ffIgn}</p>
+                            <p className="text-[11px] text-slate-500">{reg.playerName}</p>
+                          </td>
+                          <td className="py-3.5 px-3 whitespace-nowrap">
+                            <div className="inline-flex items-center gap-2">
+                              <span className="font-mono-num text-xs text-slate-200">
+                                {reg.ffUid}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopy(reg.ffUid, `uid_${rowKey}`)}
+                                className="inline-flex items-center gap-0.5 text-[11px] text-[#FB923C] hover:underline"
+                                title="Copy Game UID"
+                              >
+                                {copiedKey === `uid_${rowKey}` ? (
+                                  <Check className="w-3 h-3" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                                {copiedKey === `uid_${rowKey}` ? 'Copied' : 'Copy'}
+                              </button>
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-3 text-xs font-medium text-[#FB923C] whitespace-nowrap">
+                            {getModeDisplayLabel(tournament.mode)}
+                          </td>
+                          <td className="py-3.5 px-3 min-w-[170px]">
+                            <p className="text-xs text-slate-200 truncate max-w-[220px]">
+                              {tournament.title}
+                            </p>
+                            <p className="text-[11px] font-mono-num text-slate-500">
+                              Slot #{reg.slotNumber} / {tournament.totalSlots}
+                            </p>
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono-num text-xs text-slate-200 whitespace-nowrap">
+                            ₹{formatCoins(reg.entryPaid)}
+                          </td>
+                          <td className="py-3.5 px-3 text-[11px] text-slate-400 whitespace-nowrap tabular-nums">
+                            {formatDateTimeShort(reg.createdAt)}
+                          </td>
+                          <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                            {isRefunded ? (
+                              <span className="text-xs font-medium text-amber-400">Refunded</span>
+                            ) : isPaid ? (
+                              <span className="text-xs font-medium text-emerald-400">Paid</span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={refundingKey === rowKey}
+                                onClick={() => void handleRefundFromList(tournament, reg)}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/15 disabled:opacity-50"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                {refundingKey === rowKey ? 'Refunding...' : 'Refund'}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* ─────────────── TAB 2: CREATE TOURNAMENT ─────────────── */}
       {tab === 'create' && (
         <form
@@ -928,25 +1172,25 @@ export function AdminCommandPanel({
 
             <div>
               <label htmlFor="c-mode" className="block text-xs font-medium text-slate-300 mb-1.5">
-                Mode
+                Battleground Mode
               </label>
               <select
                 id="c-mode"
                 value={mode}
-                onChange={(e) => setMode(e.target.value as TournamentMode)}
+                onChange={(e) => handleModeSelect(e.target.value as TournamentMode)}
                 className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-[#0A0C0F] border border-white/12 text-white focus:border-[#F97316]"
               >
-                <option value="Solo">Solo</option>
-                <option value="Duo">Duo</option>
-                <option value="Squad">Squad</option>
-                <option value="Clash Squad 4v4">Clash Squad 4v4</option>
-                <option value="Lone Wolf">Lone Wolf</option>
+                {BATTLEGROUND_MODES.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label} — {m.slotsLabel}
+                  </option>
+                ))}
               </select>
             </div>
 
             <div>
               <label htmlFor="c-date" className="block text-xs font-medium text-slate-300 mb-1.5">
-                Date & Start Timing
+                Match Date & Time
               </label>
               <input
                 id="c-date"
@@ -960,18 +1204,44 @@ export function AdminCommandPanel({
 
             <div>
               <label htmlFor="c-slots" className="block text-xs font-medium text-slate-300 mb-1.5">
-                Total Slots
+                Max Player Slots
               </label>
-              <input
-                id="c-slots"
-                type="number"
-                min={FIELD_LIMITS.MIN_SLOTS}
-                max={FIELD_LIMITS.MAX_SLOTS}
-                required
-                value={totalSlots}
-                onChange={(e) => setTotalSlots(e.target.value)}
-                className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white focus:border-[#F97316]"
-              />
+              {(() => {
+                const modeCfg = getModeConfig(mode);
+                const allowed = modeCfg?.allowedSlots ?? [];
+                if (allowed.length > 1) {
+                  return (
+                    <div className="grid grid-cols-2 gap-2" id="c-slots">
+                      {allowed.map((slotCount) => {
+                        const active = Number(totalSlots) === slotCount;
+                        return (
+                          <button
+                            key={slotCount}
+                            type="button"
+                            onClick={() => setTotalSlots(String(slotCount))}
+                            className={`py-2.5 px-3 text-xs font-mono-num font-semibold rounded-lg border transition-colors ${
+                              active
+                                ? 'bg-[#F97316]/15 border-[#F97316] text-white'
+                                : 'bg-[#0A0C0F] border-white/12 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {slotCount} Players Max
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                }
+                return (
+                  <div
+                    id="c-slots"
+                    className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F]/60 border border-white/10 text-slate-200 flex items-center justify-between"
+                  >
+                    <span>{totalSlots} Players Max</span>
+                    <span className="text-[11px] text-slate-500">Fixed for mode</span>
+                  </div>
+                );
+              })()}
             </div>
           </div>
 
@@ -992,7 +1262,7 @@ export function AdminCommandPanel({
             </div>
             <div>
               <label htmlFor="c-prize" className="block text-xs font-medium text-slate-300 mb-1.5">
-                Total Prize Pool (₹)
+                Winning Prize Pool (₹)
               </label>
               <input
                 id="c-prize"
@@ -1006,7 +1276,7 @@ export function AdminCommandPanel({
             </div>
             <div>
               <label htmlFor="c-kill" className="block text-xs font-medium text-slate-300 mb-1.5">
-                Per Kill Prize (₹)
+                Per Kill Reward (₹)
               </label>
               <input
                 id="c-kill"

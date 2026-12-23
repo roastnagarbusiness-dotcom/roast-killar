@@ -1,5 +1,5 @@
 import { KeyRound, Trophy } from 'lucide-react';
-import { Tournament } from '../types';
+import { Tournament, getModeDisplayLabel } from '../types';
 import { formatCoins, formatMatchDate, formatMatchTime } from '../lib/formatters';
 import { ArenaImage } from './ArenaImage';
 
@@ -69,7 +69,7 @@ export function TournamentCard({
             <span className="mx-1.5 text-slate-500" aria-hidden="true">
               ·
             </span>
-            {tournament.mode}
+            {getModeDisplayLabel(tournament.mode)}
           </span>
           <span className={`shrink-0 ${statusColor}`}>{statusText}</span>
         </div>

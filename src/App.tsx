@@ -1,7 +1,7 @@
 import { Download, Search, Share2, ShieldCheck, WifiOff, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  BUILT_IN_BANNERS,
+  BATTLEGROUND_MODES,
   HERO_BANNER_URL,
   Registration,
   Tournament,
@@ -379,11 +379,11 @@ function ArenaShell() {
                     className="px-3 py-2 text-xs font-medium rounded-lg bg-[#12151B] border border-white/[0.08] text-slate-200"
                   >
                     <option value="all">All Modes</option>
-                    <option value="Solo">Solo</option>
-                    <option value="Duo">Duo</option>
-                    <option value="Squad">Squad</option>
-                    <option value="Clash Squad 4v4">Clash Squad 4v4</option>
-                    <option value="Lone Wolf">Lone Wolf</option>
+                    {BATTLEGROUND_MODES.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
                   </select>
 
                   <div className="relative">
@@ -456,7 +456,7 @@ function ArenaShell() {
               )}
             </section>
 
-            {/* Featured Maps Showcase */}
+            {/* Featured Battlegrounds Showcase */}
             <section className="max-w-[1280px] mx-auto px-4 sm:px-6 pb-12">
               <div className="border-t border-white/[0.08] pt-12 space-y-6">
                 <div className="flex items-end justify-between gap-4">
@@ -464,35 +464,41 @@ function ArenaShell() {
                     Featured Battlegrounds
                   </h2>
                   <p className="text-xs text-slate-400 hidden sm:block">
-                    Daily Solo, Duo, Squad & Clash Squad rotations
+                    Lone Wolf 1v1, Clash Squad 1v1–4v4 &amp; Bermuda Full Map
                   </p>
                 </div>
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                  {BUILT_IN_BANNERS.map((map) => (
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+                  {BATTLEGROUND_MODES.map((bg) => (
                     <button
-                      key={map.id}
+                      key={bg.id}
                       type="button"
                       onClick={() => {
-                        setSearchQuery(map.mapName.split(' ')[0]);
+                        setModeFilter(bg.id);
+                        setSearchQuery('');
                         document
                           .getElementById('active-tournaments')
                           ?.scrollIntoView({ behavior: 'smooth' });
                       }}
-                      className="group relative aspect-[16/10] rounded-xl overflow-hidden border border-white/[0.08] hover:border-[#F97316]/60 transition-colors text-left"
+                      className="group relative aspect-[16/9] rounded-xl overflow-hidden border border-white/[0.08] hover:border-[#F97316]/60 transition-colors text-left"
                     >
                       <img
-                        src={map.url}
-                        alt={map.label}
+                        src={bg.bannerUrl}
+                        alt={bg.label}
                         className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                         referrerPolicy="no-referrer"
                       />
                       <div
-                        className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent"
+                        className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/35 to-transparent"
                         aria-hidden="true"
                       />
-                      <span className="absolute bottom-3 left-3.5 font-display text-xl font-bold text-white tracking-wide">
-                        {map.mapName}
-                      </span>
+                      <div className="absolute inset-x-3.5 bottom-3 flex flex-col gap-0.5">
+                        <span className="font-display text-xl sm:text-2xl font-bold text-white leading-tight tracking-wide">
+                          {bg.label}
+                        </span>
+                        <span className="text-xs font-mono-num font-medium text-[#FB923C]">
+                          {bg.slotsLabel}
+                        </span>
+                      </div>
                     </button>
                   ))}
                 </div>

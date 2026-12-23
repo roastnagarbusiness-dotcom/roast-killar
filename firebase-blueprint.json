@@ -66,7 +66,22 @@
       "properties": {
         "title": { "type": "string", "minLength": 3, "maxLength": 100 },
         "mapName": { "type": "string", "maxLength": 40 },
-        "mode": { "type": "string", "enum": ["Solo", "Duo", "Squad", "Clash Squad 4v4", "Lone Wolf"] },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "Lone Wolf (1v1)",
+            "Custom 1v1",
+            "Custom 2v2",
+            "Custom 3v3",
+            "Clash Squad (4v4)",
+            "Bermuda Full Map",
+            "Solo",
+            "Duo",
+            "Squad",
+            "Clash Squad 4v4",
+            "Lone Wolf"
+          ]
+        },
         "thumbnailUrl": { "type": "string", "maxLength": 300 },
         "thumbnailMediaId": { "type": "string", "maxLength": 128 },
         "startTime": { "type": "string", "format": "date-time" },
