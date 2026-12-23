@@ -322,7 +322,7 @@ service cloud.firestore {
         txAfter.userId == userId &&
         txAfter.direction == 'credit' &&
         txAfter.type == 'deposit' &&
-        txAfter.amount in [20, 40, 50, 100] &&
+        isPosNumber(txAfter.amount, 10, 50000) &&
         incoming().walletBalance == existing().walletBalance + txAfter.amount &&
         isValidId(txAfter.refId) &&
         isValidAutoDepositDoc(userId, txAfter);
@@ -466,7 +466,10 @@ service cloud.firestore {
           isAdmin() || (
             isSignedIn() &&
             exists(/databases/$(database)/documents/tournaments/$(tournamentId)/registrations/$(request.auth.uid)) &&
-            request.time.toMillis() >= get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.startTime.toMillis() - 900000
+            get(/databases/$(database)/documents/tournaments/$(tournamentId)/registrations/$(request.auth.uid)).data.payoutStatus != 'refunded' && (
+              get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.roomReleased == true ||
+              request.time.toMillis() >= get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.startTime.toMillis() - 300000
+            )
           )
         );
         allow list: if false;
@@ -551,7 +554,7 @@ service cloud.firestore {
           ) ||
           (
             incoming().status == 'approved' &&
-            incoming().amount in [20, 40, 50, 100] &&
+            isPosNumber(incoming().amount, 10, 50000) &&
             isValidId(incoming().screenshotMediaId) &&
             existsAfter(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)) &&
             getAfter(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)).data.ownerId == request.auth.uid &&
@@ -629,7 +632,7 @@ service cloud.firestore {
               )) ||
               (incoming().direction == 'credit' &&
                 incoming().type == 'deposit' &&
-                incoming().amount in [20, 40, 50, 100] &&
+                isPosNumber(incoming().amount, 10, 50000) &&
                 isValidId(incoming().refId) &&
                 existsAfter(/databases/$(database)/documents/deposits/$(incoming().refId)) &&
                 getAfter(/databases/$(database)/documents/deposits/$(incoming().refId)).data.userId == request.auth.uid &&

@@ -72,7 +72,8 @@ export function MyMatchesView({
         <div>
           <h1 className="font-display text-4xl font-bold tracking-wide text-white">My Matches</h1>
           <p className="text-sm text-slate-400 mt-1">
-            Room credentials unlock automatically 15 minutes before each match start time.
+            Private Room ID &amp; Password unlock 5 minutes before match start (or as soon as Admin
+            publishes them).
           </p>
         </div>
 
@@ -131,7 +132,7 @@ export function MyMatchesView({
         <div className="grid md:grid-cols-2 gap-5">
           {displayList.map((t) => {
             const reg = registrationsByTid[t.id];
-            const roomOpen = isRoomWindowOpen(t.startTime, nowMs);
+            const roomOpen = t.roomReleased || isRoomWindowOpen(t.startTime, nowMs);
             const unlockAtMs = getRoomUnlockTimeMs(t.startTime);
 
             return (

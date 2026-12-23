@@ -201,7 +201,7 @@ export const FIELD_LIMITS = {
 } as const;
 
 export const DEFAULT_FAMPAY_UPI = 'veeresh31@fam';
-export const FAMPAY_QUICK_AMOUNTS = [20, 40, 50, 100] as const;
+export const FAMPAY_QUICK_AMOUNTS = [20, 35, 40, 80, 100] as const;
 
 export const REGEX_PATTERNS = {
   FF_UID: /^[0-9]+$/,
@@ -324,7 +324,7 @@ export const DEFAULT_MATCH_RULES = `1. No hacks, scripts, config files, panels, 
 2. No teaming up with enemy players or squads.
 3. Emulators are strictly prohibited unless specified in the match title.
 4. Players must join the custom room at least 5 minutes before match start.
-5. Room ID & Password unlock exclusively for joined players 15 minutes before start time.
+5. Room ID & Password unlock exclusively for joined players 5 minutes before start time (or once published by Admin).
 6. Admin decisions regarding match disputes and prize payouts are final.`;
 
-export const ROOM_UNLOCK_WINDOW_MS = 15 * 60 * 1000;
+export const ROOM_UNLOCK_WINDOW_MS = 5 * 60 * 1000;

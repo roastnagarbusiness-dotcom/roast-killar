@@ -522,7 +522,7 @@ export function AdminCommandPanel({
       await saveRoomCredentials(roomTarget.id, editRoomId, editRoomPass);
       await onRefreshTournaments();
       setRoomTarget(null);
-      showToast('ok', 'Room ID & Password saved.');
+      showToast('ok', 'Room ID & Password published! Joined players have been notified.');
     } catch (err) {
       showToast('err', extractFriendlyError(err, 'Could not save room credentials.'));
     } finally {
@@ -3050,8 +3050,9 @@ export function AdminCommandPanel({
               />
             </div>
             <p className="text-xs text-slate-400">
-              Registered players will automatically see these credentials 15 minutes before the
-              match start time.
+              Room ID &amp; Password stay strictly hidden from visitors and unlock ONLY for players
+              who paid the entry fee and joined this match. Publishing immediately sends a live
+              alert with sound &amp; vibration to all joined players.
             </p>
             <div className="flex justify-end gap-2.5 pt-2">
               <button
@@ -3064,9 +3065,9 @@ export function AdminCommandPanel({
               <button
                 type="submit"
                 disabled={savingRoom}
-                className="px-5 py-2 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white"
+                className="px-5 py-2 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white whitespace-nowrap"
               >
-                {savingRoom ? 'Saving...' : 'Save Credentials'}
+                {savingRoom ? 'Publishing...' : 'Publish Room & Notify Players'}
               </button>
             </div>
           </form>

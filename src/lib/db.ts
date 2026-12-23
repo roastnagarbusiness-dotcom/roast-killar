@@ -141,6 +141,22 @@ export async function fetchTournaments(): Promise<Tournament[]> {
   }
 }
 
+export function subscribeTournaments(
+  onData: (rows: Tournament[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, 'tournaments'), orderBy('startTime', 'desc'), limit(60));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Tournament, 'id'>) })));
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
 export async function fetchPaymentSettings(): Promise<PaymentSettings> {
   const path = 'settings/payment';
   try {

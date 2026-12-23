@@ -1,5 +1,6 @@
 import { ChangeEvent, FormEvent, ReactNode, useEffect, useState } from 'react';
 import {
+  Bell,
   Check,
   Clock,
   Copy,
@@ -151,8 +152,8 @@ export function RulesModal({
       </div>
 
       <p className="mt-4 text-xs text-slate-400">
-        Room ID and Password are released privately to registered players 15 minutes before match
-        start time.
+        Room ID and Password are released privately to registered players 5 minutes before match
+        start time (or as soon as the Admin publishes them).
       </p>
 
       <div className="mt-6 flex items-center justify-end gap-3">
@@ -238,13 +239,24 @@ export function JoinMatchModal({
 
       {insufficient ? (
         <div className="space-y-4">
-          <p className="text-sm text-amber-300 leading-relaxed">
-            You need{' '}
-            <span className="font-mono-num font-semibold">
-              {formatCoins(tournament.entryFee - profile.walletBalance)} more coins
-            </span>{' '}
-            to join this match (1 Coin = ₹1).
-          </p>
+          <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/35 space-y-1.5">
+            <p className="text-sm font-bold text-red-400">Insufficient Coins</p>
+            <p className="text-xs text-slate-200 leading-relaxed">
+              Entry fee is{' '}
+              <span className="font-mono-num font-semibold text-white">
+                {formatCoins(tournament.entryFee)} Coins
+              </span>
+              , but you have{' '}
+              <span className="font-mono-num font-semibold text-white">
+                {formatCoins(profile.walletBalance)} Coins
+              </span>
+              . Add at least{' '}
+              <span className="font-mono-num font-bold text-amber-300">
+                {formatCoins(tournament.entryFee - profile.walletBalance)} more Coins
+              </span>{' '}
+              to join (₹1 = 1 Coin).
+            </p>
+          </div>
           <div className="flex items-center justify-end gap-3 pt-2">
             <button
               type="button"
@@ -267,6 +279,14 @@ export function JoinMatchModal({
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
+          {tournament.entryFee > 0 && (
+            <div className="flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-xs">
+              <span className="text-slate-300">Balance after joining</span>
+              <span className="font-mono-num font-bold text-emerald-400">
+                {formatCoins(profile.walletBalance - tournament.entryFee)} Coins
+              </span>
+            </div>
+          )}
           <div>
             <label htmlFor="join-ff-uid" className="block text-xs font-medium text-slate-300 mb-1.5">
               Free Fire UID
@@ -343,8 +363,9 @@ export function RoomCredentialsModal({
   const [state, setState] = useState<'locked' | 'missing' | 'ok'>('locked');
   const [copiedKey, setCopiedKey] = useState<'id' | 'pass' | null>(null);
 
+  const hasAccess = Boolean(registration && registration.payoutStatus !== 'refunded');
   const unlockAtMs = getRoomUnlockTimeMs(tournament.startTime);
-  const unlockedByClock = isRoomWindowOpen(tournament.startTime, nowMs);
+  const unlockedByClock = tournament.roomReleased || isRoomWindowOpen(tournament.startTime, nowMs);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
@@ -352,7 +373,7 @@ export function RoomCredentialsModal({
   }, []);
 
   useEffect(() => {
-    if (!unlockedByClock) {
+    if (!hasAccess || !unlockedByClock) {
       setState('locked');
       return;
     }
@@ -367,7 +388,7 @@ export function RoomCredentialsModal({
     return () => {
       active = false;
     };
-  }, [tournament.id, unlockedByClock]);
+  }, [tournament.id, hasAccess, unlockedByClock]);
 
   async function handleCopy(val: string, key: 'id' | 'pass') {
     const ok = await copyToClipboard(val);
@@ -379,7 +400,7 @@ export function RoomCredentialsModal({
 
   return (
     <ModalFrame
-      title="Room Credentials"
+      title="Private Room Credentials"
       subtitle={`${tournament.title} · ${formatMatchDate(tournament.startTime)}, ${formatMatchTime(
         tournament.startTime
       )}`}
@@ -398,15 +419,28 @@ export function RoomCredentialsModal({
         </div>
       )}
 
-      {!unlockedByClock || state === 'locked' ? (
+      {!hasAccess ? (
+        <div className="text-center py-6 space-y-3">
+          <div className="w-12 h-12 rounded-xl bg-white/[0.05] border border-white/10 inline-flex items-center justify-center text-red-400">
+            <Lock className="w-5 h-5" />
+          </div>
+          <h3 className="font-display text-xl font-bold text-white">Joined Players Only</h3>
+          <p className="text-xs text-slate-400 max-w-xs mx-auto">
+            Private Custom Room ID &amp; Password are strictly hidden and visible only to players
+            who paid the entry fee and joined this match.
+          </p>
+        </div>
+      ) : !unlockedByClock || state === 'locked' ? (
         <div className="text-center py-6 space-y-3">
           <div className="w-12 h-12 rounded-xl bg-white/[0.05] border border-white/10 inline-flex items-center justify-center text-amber-400">
             <Lock className="w-5 h-5" />
           </div>
-          <h3 className="font-display text-xl font-bold text-white">Locked Until 15 Min Before Start</h3>
+          <h3 className="font-display text-xl font-bold text-white">
+            Locked Until 5 Min Before Start
+          </h3>
           <p className="text-xs text-slate-400 max-w-xs mx-auto">
-            For fair play, Room ID and Password unlock automatically 15 minutes before the match
-            begins.
+            For fair play, Room ID and Password unlock automatically 5 minutes before the match
+            begins (or as soon as the Admin publishes them).
           </p>
           <div className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0A0C0F] border border-white/10 font-mono-num text-base font-semibold text-[#FB923C]">
             <Clock className="w-4 h-4" />
@@ -420,14 +454,14 @@ export function RoomCredentialsModal({
           <KeyRound className="w-8 h-8 text-amber-400 mx-auto mb-2" />
           <h3 className="font-display text-xl font-bold text-white">Room Being Created</h3>
           <p className="text-xs text-slate-400">
-            The admin has not posted the Room ID & Password yet. Reopen this window in a minute.
+            The admin has not posted the Room ID &amp; Password yet. Reopen this window in a minute.
           </p>
         </div>
       ) : (
         <div className="space-y-4">
           <div className="p-4 rounded-xl bg-[#0A0C0F] border border-white/10 flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-[11px] text-slate-400">Room ID</p>
+              <p className="text-[11px] text-slate-400">Custom Room ID</p>
               <p className="font-mono-num text-lg font-semibold text-white tracking-wider truncate">
                 {creds.roomId || '—'}
               </p>
@@ -435,7 +469,7 @@ export function RoomCredentialsModal({
             <button
               type="button"
               onClick={() => void handleCopy(creds.roomId, 'id')}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#181C24] hover:bg-[#1F242E] border border-white/10 text-slate-200 shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#181C24] hover:bg-[#1F242E] border border-white/10 text-slate-200 shrink-0 whitespace-nowrap"
             >
               {copiedKey === 'id' ? (
                 <>
@@ -445,7 +479,7 @@ export function RoomCredentialsModal({
               ) : (
                 <>
                   <Copy className="w-3.5 h-3.5" />
-                  Copy
+                  Copy Room ID
                 </>
               )}
             </button>
@@ -453,7 +487,7 @@ export function RoomCredentialsModal({
 
           <div className="p-4 rounded-xl bg-[#0A0C0F] border border-white/10 flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-[11px] text-slate-400">Password</p>
+              <p className="text-[11px] text-slate-400">Room Password</p>
               <p className="font-mono-num text-lg font-semibold text-[#FB923C] tracking-wider truncate">
                 {creds.roomPassword || '—'}
               </p>
@@ -461,7 +495,7 @@ export function RoomCredentialsModal({
             <button
               type="button"
               onClick={() => void handleCopy(creds.roomPassword, 'pass')}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#181C24] hover:bg-[#1F242E] border border-white/10 text-slate-200 shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#181C24] hover:bg-[#1F242E] border border-white/10 text-slate-200 shrink-0 whitespace-nowrap"
             >
               {copiedKey === 'pass' ? (
                 <>
@@ -471,7 +505,7 @@ export function RoomCredentialsModal({
               ) : (
                 <>
                   <Copy className="w-3.5 h-3.5" />
-                  Copy
+                  Copy Password
                 </>
               )}
             </button>
@@ -484,6 +518,173 @@ export function RoomCredentialsModal({
         </div>
       )}
     </ModalFrame>
+  );
+}
+
+/* ─────────────────────────── 5-MINUTE MATCH READY ALERT MODAL ─────────────────────────── */
+export function MatchReadyAlertModal({
+  tournament,
+  reason,
+  onOpenRoom,
+  onClose,
+}: {
+  tournament: Tournament;
+  reason: 'published' | '5min';
+  onOpenRoom: () => void;
+  onClose: () => void;
+}) {
+  const [loading, setLoading] = useState(true);
+  const [creds, setCreds] = useState<RoomCredentials | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'id' | 'pass' | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchRoomCredentials(tournament.id)
+      .then((res) => {
+        if (active && res.status === 'ok') {
+          setCreds(res.data);
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [tournament.id, tournament.roomReleased, tournament.updatedAt]);
+
+  async function handleCopy(val: string, key: 'id' | 'pass') {
+    const ok = await copyToClipboard(val);
+    if (ok) {
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey(null), 1800);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+      role="alertdialog"
+      aria-modal="true"
+      aria-label="Match Ready Alert"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-md bg-[#12151B] border-2 border-[#F97316] rounded-2xl shadow-2xl overflow-hidden">
+        <div className="px-5 py-3 bg-[#1F140C] border-b border-[#F97316]/35 flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#FB923C]">
+            <Bell className="w-4 h-4" />
+            {reason === 'published' ? 'Custom Room Published!' : 'Match Ready in 5 Minutes!'}
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.08]"
+            aria-label="Dismiss alert"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4">
+          <div className="space-y-1.5">
+            <h2 className="font-display text-2xl font-extrabold text-white leading-tight">
+              {tournament.title}
+            </h2>
+            <p className="text-sm text-slate-200 leading-relaxed">
+              ROAST KILLAR App: Your Match is Ready in 5 Minutes! Open the app now to see Custom
+              Room ID &amp; Password.
+            </p>
+          </div>
+
+          {loading ? (
+            <div className="py-5 text-center text-xs text-slate-400">
+              Loading private room credentials...
+            </div>
+          ) : creds && (creds.roomId || creds.roomPassword) ? (
+            <div className="space-y-2.5">
+              <div className="p-3.5 rounded-xl bg-[#0A0C0F] border border-white/10 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[11px] text-slate-400">Custom Room ID</p>
+                  <p className="font-mono-num text-base font-bold text-white tracking-wider truncate">
+                    {creds.roomId || '—'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopy(creds.roomId, 'id')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white shrink-0 whitespace-nowrap"
+                >
+                  {copiedKey === 'id' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      Copy Room ID
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#0A0C0F] border border-white/10 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[11px] text-slate-400">Room Password</p>
+                  <p className="font-mono-num text-base font-bold text-[#FB923C] tracking-wider truncate">
+                    {creds.roomPassword || '—'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopy(creds.roomPassword, 'pass')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#181C24] hover:bg-[#1F242E] border border-white/15 text-white shrink-0 whitespace-nowrap"
+                >
+                  {copiedKey === 'pass' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      Copy Password
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="p-3.5 rounded-xl bg-[#0A0C0F] border border-white/10 text-xs text-amber-300">
+              Admin is setting up the Custom Room right now. Tap Open Room Details in a moment to
+              copy Room ID &amp; Password.
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenRoom();
+              }}
+              className="py-2.5 px-4 text-xs font-semibold rounded-lg border border-white/15 text-slate-200 hover:bg-white/[0.06]"
+            >
+              Open Room Details
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="py-2.5 px-4 text-xs font-bold rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white"
+            >
+              Got It
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -681,7 +882,9 @@ export function DepositModal({
       numAmount < FIELD_LIMITS.DEPOSIT_MIN ||
       numAmount > FIELD_LIMITS.DEPOSIT_MAX
     ) {
-      setError('Please select a valid amount.');
+      setError(
+        `Please enter a valid amount between ₹${FIELD_LIMITS.DEPOSIT_MIN} and ₹${FIELD_LIMITS.DEPOSIT_MAX}.`
+      );
       return;
     }
     if (!screenshot) {
@@ -716,15 +919,15 @@ export function DepositModal({
         <div className="py-10 text-center text-sm text-slate-400">Loading UPI details...</div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-5">
-          {/* Amount Selection Buttons */}
+          {/* Quick Amount Buttons + Custom Amount Input */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-300">Select Amount (₹)</span>
-              <span className="text-[11px] font-mono-num text-[#FB923C]">
-                You get {numericAmount} Coins
+              <span className="text-xs font-medium text-slate-300">Select or Enter Amount (₹)</span>
+              <span className="text-[11px] font-mono-num text-amber-300 font-semibold">
+                You get {numericAmount} Coins (₹1 = 1 Coin)
               </span>
             </div>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
               {FAMPAY_QUICK_AMOUNTS.map((preset) => {
                 const selected = Number(amount) === preset;
                 return (
@@ -742,6 +945,23 @@ export function DepositModal({
                   </button>
                 );
               })}
+            </div>
+            <div>
+              <label htmlFor="deposit-custom-amount" className="block text-[11px] text-slate-400 mb-1">
+                Or enter custom amount (₹{FIELD_LIMITS.DEPOSIT_MIN}–₹{FIELD_LIMITS.DEPOSIT_MAX})
+              </label>
+              <input
+                id="deposit-custom-amount"
+                type="number"
+                inputMode="numeric"
+                min={FIELD_LIMITS.DEPOSIT_MIN}
+                max={FIELD_LIMITS.DEPOSIT_MAX}
+                step={1}
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                placeholder="e.g. 10, 40, 150"
+                className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
+              />
             </div>
           </div>
 

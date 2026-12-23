@@ -1,9 +1,10 @@
 import { CheckCircle2, Coins, Download, Search, Share2, ShieldCheck, Users, WifiOff, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BATTLEGROUND_MODES,
   HERO_BANNER_URL,
   PublicStats,
+  ROOM_UNLOCK_WINDOW_MS,
   Registration,
   Tournament,
   TournamentMode,
@@ -17,6 +18,7 @@ import {
   subscribeActiveUsersCount,
   subscribePendingDepositCount,
   subscribePublicStats,
+  subscribeTournaments,
   upsertActiveSession,
 } from './lib/db';
 import { extractFriendlyError } from './lib/firebase';
@@ -32,6 +34,7 @@ import {
   DepositModal,
   JoinMatchModal,
   LeaderboardModal,
+  MatchReadyAlertModal,
   RoomCredentialsModal,
   RulesModal,
   WithdrawModal,
@@ -39,6 +42,64 @@ import {
 import { InstallAppModal, OFFICIAL_APP_URL } from './components/InstallAppModal';
 import { SupportModal } from './components/SupportModal';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
+
+const MATCH_READY_MESSAGE =
+  'ROAST KILLAR App: Your Match is Ready in 5 Minutes! Open the app now to see Custom Room ID & Password.';
+
+function triggerMatchReadyDeviceAlert(tournament: Tournament) {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([300, 150, 300, 150, 500]);
+    }
+  } catch {
+    // Ignore unsupported vibration
+  }
+
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (AudioCtx) {
+      const ctx = new AudioCtx();
+      const notes = [659.25, 880, 1174.66];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.value = freq;
+        const start = ctx.currentTime + idx * 0.14;
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(0.16, start + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.26);
+      });
+      window.setTimeout(() => {
+        void ctx.close().catch(() => {});
+      }, 900);
+    }
+  } catch {
+    // Ignore audio restrictions before user gesture
+  }
+
+  try {
+    if (
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      Notification.permission === 'granted'
+    ) {
+      new Notification('ROAST KILLAR App — Match Ready!', {
+        body: `${MATCH_READY_MESSAGE} (${tournament.title})`,
+        tag: `rk-match-ready-${tournament.id}`,
+        renotify: true,
+      } as NotificationOptions);
+    }
+  } catch {
+    // Ignore browser notification restrictions
+  }
+}
 
 function ArenaShell() {
   const { user, profile, isAdmin, authReady, authError, signInWithGoogle, clearAuthError } =
@@ -66,6 +127,11 @@ function ArenaShell() {
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
+  const [matchReadyAlert, setMatchReadyAlert] = useState<{
+    tournament: Tournament;
+    reason: 'published' | '5min';
+  } | null>(null);
+  const seenAlertKeysRef = useRef<Set<string>>(new Set());
 
   const pwa = usePWAInstall();
   const isOnline = useOnlineStatus();
@@ -198,8 +264,20 @@ function ArenaShell() {
   }, []);
 
   useEffect(() => {
-    void refreshTournaments();
-  }, [refreshTournaments]);
+    setLoadingTournaments(true);
+    const unsub = subscribeTournaments(
+      (list) => {
+        setTournaments(list);
+        setLoadError('');
+        setLoadingTournaments(false);
+      },
+      (err) => {
+        setLoadError(extractFriendlyError(err, 'Could not load tournaments.'));
+        setLoadingTournaments(false);
+      }
+    );
+    return unsub;
+  }, []);
 
   // Load player's joined registrations cleanly via their ledger entry_fee IDs (1 list query)
   const refreshPlayerRegistrations = useCallback(async (uid: string) => {
@@ -245,6 +323,71 @@ function ArenaShell() {
       setActiveView('tournaments');
     }
   }, [activeView, authReady, isAdmin]);
+
+  // Real-time 5-minute match-ready & room-published alert with vibration, sound, and browser notification
+  useEffect(() => {
+    if (!authReady || !user?.uid || !profile) return;
+
+    const hasSeenKey = (key: string): boolean => {
+      if (seenAlertKeysRef.current.has(key)) return true;
+      try {
+        return window.localStorage.getItem(key) === '1';
+      } catch {
+        return false;
+      }
+    };
+
+    const markSeenKey = (key: string): void => {
+      seenAlertKeysRef.current.add(key);
+      try {
+        window.localStorage.setItem(key, '1');
+      } catch {
+        // Ref fallback already recorded
+      }
+    };
+
+    const checkMatchAlerts = () => {
+      if (matchReadyAlert) return;
+      const nowMs = Date.now();
+
+      for (const t of tournaments) {
+        const reg = registrationsByTid[t.id];
+        if (!reg || reg.payoutStatus === 'refunded') continue;
+        if (t.status === 'completed' || t.status === 'cancelled') continue;
+
+        if (t.roomReleased === true) {
+          const pubStamp = t.updatedAt?.toMillis?.() ?? '1';
+          const pubKey = `rk_room_pub_${t.id}_${pubStamp}`;
+          if (!hasSeenKey(pubKey)) {
+            markSeenKey(pubKey);
+            triggerMatchReadyDeviceAlert(t);
+            setMatchReadyAlert({ tournament: t, reason: 'published' });
+            return;
+          }
+          continue;
+        }
+
+        const startMs = t.startTime?.toMillis?.() ?? 0;
+        if (
+          startMs > 0 &&
+          nowMs >= startMs - ROOM_UNLOCK_WINDOW_MS &&
+          nowMs < startMs + 30 * 60 * 1000
+        ) {
+          const key5m = `rk_room_5m_${t.id}`;
+          if (!hasSeenKey(key5m)) {
+            markSeenKey(key5m);
+            triggerMatchReadyDeviceAlert(t);
+            setMatchReadyAlert({ tournament: t, reason: '5min' });
+            return;
+          }
+        }
+      }
+    };
+
+    checkMatchAlerts();
+    const interval = window.setInterval(checkMatchAlerts, 15000);
+    return () => window.clearInterval(interval);
+  }, [authReady, user?.uid, profile, tournaments, registrationsByTid, matchReadyAlert]);
 
   const filteredTournaments = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -347,8 +490,8 @@ function ArenaShell() {
                   </h1>
                   <p className="text-base text-slate-300 leading-relaxed max-w-xl">
                     Enter verified daily Free Fire custom rooms using your Coin Wallet, receive
-                    private Room ID & Password 15 minutes before launch, and withdraw winnings
-                    straight to your UPI ID.
+                    private Room ID &amp; Password 5 minutes before launch (or once published), and
+                    withdraw winnings straight to your UPI ID.
                   </p>
                   <div className="pt-2 flex flex-wrap items-center gap-3">
                     <a
@@ -609,7 +752,8 @@ function ArenaShell() {
                     <h3 className="font-display text-2xl font-bold text-white">Join & Unlock Room</h3>
                     <p className="text-sm text-slate-400 leading-relaxed">
                       Submit your Free Fire UID and In-Game Name to lock a slot. Private Room ID
-                      and Password appear automatically 15 minutes before the match starts.
+                      and Password appear automatically 5 minutes before start (or once published by
+                      Admin) with an instant alert and vibration.
                     </p>
                   </div>
                   <div className="space-y-2 border-t border-white/[0.1] pt-5">
@@ -746,6 +890,17 @@ function ArenaShell() {
             notify(`Joined match! Your reserved slot is #${slotNumber}.`);
             setWalletRefreshSignal((n) => n + 1);
             void refreshTournaments();
+            try {
+              if (
+                typeof window !== 'undefined' &&
+                'Notification' in window &&
+                Notification.permission === 'default'
+              ) {
+                void Notification.requestPermission().catch(() => {});
+              }
+            } catch {
+              // Optional native notification permission
+            }
           }}
         />
       )}
@@ -755,6 +910,19 @@ function ArenaShell() {
           tournament={roomTarget}
           registration={registrationsByTid[roomTarget.id] || null}
           onClose={() => setRoomTarget(null)}
+        />
+      )}
+
+      {matchReadyAlert && (
+        <MatchReadyAlertModal
+          tournament={matchReadyAlert.tournament}
+          reason={matchReadyAlert.reason}
+          onOpenRoom={() => {
+            const target = matchReadyAlert.tournament;
+            setMatchReadyAlert(null);
+            setRoomTarget(target);
+          }}
+          onClose={() => setMatchReadyAlert(null)}
         />
       )}
 
