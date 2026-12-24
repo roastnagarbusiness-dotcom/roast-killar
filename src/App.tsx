@@ -505,6 +505,38 @@ function ArenaShell() {
     setWithdrawOpen(true);
   }
 
+  // Keep canonical URL and og:url synced with the active origin/path for SEO
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const currentUrl = window.location.origin + window.location.pathname;
+    let canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!canonical) {
+      canonical = document.createElement('link');
+      canonical.rel = 'canonical';
+      document.head.appendChild(canonical);
+    }
+    canonical.href = currentUrl;
+
+    let ogUrl = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
+    if (!ogUrl) {
+      ogUrl = document.createElement('meta');
+      ogUrl.setAttribute('property', 'og:url');
+      document.head.appendChild(ogUrl);
+    }
+    ogUrl.content = currentUrl;
+  }, []);
+
+  async function handleDownloadApp() {
+    if (pwa.isInstallable) {
+      const accepted = await pwa.install();
+      if (accepted) {
+        setToast('ROAST KILLAR installed! Launch it anytime from your home screen.');
+      }
+      return;
+    }
+    setInstallOpen(true);
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-[#0A0C0F] text-[#F1F5F9]">
       <Header
@@ -512,6 +544,8 @@ function ArenaShell() {
         onNavigate={setActiveView}
         onOpenSupport={() => setSupportOpen(true)}
         onOpenDeposit={handleOpenDeposit}
+        showDownloadApp={!pwa.isInstalled}
+        onDownloadApp={() => void handleDownloadApp()}
         pendingDepositCount={pendingDepositCount}
       />
 
@@ -581,10 +615,10 @@ function ArenaShell() {
                     {!pwa.isInstalled && (
                       <button
                         type="button"
-                        onClick={() => setInstallOpen(true)}
-                        className="inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold rounded-lg border border-white/18 bg-[#0A0C0F]/60 hover:bg-white/[0.08] text-white transition-colors whitespace-nowrap"
+                        onClick={() => void handleDownloadApp()}
+                        className="inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-extrabold rounded-lg bg-gradient-to-r from-amber-400 via-yellow-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-[#0A0C0F] shadow-[0_0_18px_rgba(251,191,36,0.35)] transition-all whitespace-nowrap"
                       >
-                        <Download className="w-4 h-4 text-[#FB923C]" />
+                        <Download className="w-4 h-4 stroke-[2.5]" />
                         Download App
                       </button>
                     )}
@@ -892,7 +926,7 @@ function ArenaShell() {
             </span>
             <span>Free Fire Custom Room Tournaments</span>
           </div>
-          <div className="flex items-center gap-5">
+          <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-5">
             <button
               type="button"
               onClick={() => setActiveView('tournaments')}
@@ -917,10 +951,10 @@ function ArenaShell() {
             {!pwa.isInstalled && (
               <button
                 type="button"
-                onClick={() => setInstallOpen(true)}
-                className="inline-flex items-center gap-1.5 text-[#FB923C] hover:text-white transition-colors"
+                onClick={() => void handleDownloadApp()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-extrabold rounded-lg bg-gradient-to-r from-amber-400 via-yellow-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-[#0A0C0F] shadow-[0_0_14px_rgba(251,191,36,0.3)] transition-all whitespace-nowrap"
               >
-                <Download className="w-3.5 h-3.5" />
+                <Download className="w-3.5 h-3.5 stroke-[2.5]" />
                 Download App
               </button>
             )}

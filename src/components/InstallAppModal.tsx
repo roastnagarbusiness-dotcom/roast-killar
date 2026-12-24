@@ -123,23 +123,25 @@ export function InstallAppModal({
               {installing ? 'Opening Installer...' : 'Install ROAST KILLAR Now'}
             </button>
           ) : (
-            <div className="p-4 rounded-xl bg-[#0A0C0F] border border-white/[0.08] space-y-2.5">
-              <div className="flex items-center gap-2 text-xs font-semibold text-white">
+            <div className="p-4 rounded-xl bg-[#0A0C0F] border border-amber-400/30 space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
                 <Smartphone className="w-4 h-4 text-[#FB923C]" />
-                <span>{isIOS ? 'How to install on iPhone / iPad' : 'How to install on your phone'}</span>
+                <span>
+                  {isIOS
+                    ? '1-Step Install (iPhone / iPad)'
+                    : '1-Step Install (Android / Chrome)'}
+                </span>
               </div>
               {isIOS ? (
-                <ol className="text-xs text-slate-300 space-y-1.5 list-decimal list-inside leading-relaxed">
-                  <li>Open this link in Safari.</li>
-                  <li>Tap the <strong>Share</strong> icon in the bottom toolbar.</li>
-                  <li>Tap <strong>Add to Home Screen</strong>, then tap <strong>Add</strong>.</li>
-                </ol>
+                <p className="text-sm text-slate-200 leading-relaxed">
+                  Tap <strong>Share</strong> → <strong>Add to Home Screen</strong> to install{' '}
+                  <strong>ROAST KILLAR</strong> on your home screen.
+                </p>
               ) : (
-                <ol className="text-xs text-slate-300 space-y-1.5 list-decimal list-inside leading-relaxed">
-                  <li>Open this link in Google Chrome.</li>
-                  <li>Tap the <strong>three-dot menu</strong> in the top-right corner.</li>
-                  <li>Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li>
-                </ol>
+                <p className="text-sm text-slate-200 leading-relaxed">
+                  Tap <strong>Menu (⋮)</strong> → <strong>Add to Home Screen / Install App</strong>{' '}
+                  to install <strong>ROAST KILLAR</strong> like a real app.
+                </p>
               )}
             </div>
           )}

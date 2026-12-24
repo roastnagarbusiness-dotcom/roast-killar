@@ -12,13 +12,25 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
+        manifestFilename: 'manifest.json',
+        includeAssets: [
+          'icon.svg',
+          'apple-touch-icon.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+          'robots.txt',
+          'sitemap.xml',
+        ],
         manifest: {
           id: '/',
-          name: 'ROAST KILLAR',
+          name: 'ROAST KILLAR - Free Fire Tournaments',
           short_name: 'ROAST KILLAR',
           description:
-            'Free Fire esports tournament arena with coin wallet, UPI deposits, and private room access.',
+            'Play Free Fire Lone Wolf 1v1, Clash Squad 1v1 to 4v4, and Bermuda Full Map custom tournaments on ROAST KILLAR. Instant coin wallet & fast UPI withdrawal.',
+          lang: 'en-IN',
+          orientation: 'portrait',
+          categories: ['games', 'entertainment', 'sports'],
           theme_color: '#0A0C0F',
           background_color: '#0A0C0F',
           display: 'standalone',
@@ -48,6 +60,7 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          navigateFallbackDenylist: [/^\/robots\.txt$/, /^\/sitemap\.xml$/, /^\/manifest\.json$/],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

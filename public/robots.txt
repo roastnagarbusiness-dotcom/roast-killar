@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://roast-killar.vercel.app/sitemap.xml

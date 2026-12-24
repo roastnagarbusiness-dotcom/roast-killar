@@ -1,4 +1,4 @@
-import { Coins, Menu, Plus, X } from 'lucide-react';
+import { Coins, Download, Menu, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { formatCoins } from '../lib/formatters';
@@ -10,6 +10,8 @@ interface HeaderProps {
   onNavigate: (view: ActiveView) => void;
   onOpenSupport: () => void;
   onOpenDeposit: () => void;
+  showDownloadApp?: boolean;
+  onDownloadApp?: () => void;
   pendingDepositCount?: number;
 }
 
@@ -18,6 +20,8 @@ export function Header({
   onNavigate,
   onOpenSupport,
   onOpenDeposit,
+  showDownloadApp = false,
+  onDownloadApp,
   pendingDepositCount = 0,
 }: HeaderProps) {
   const { user, profile, isAdmin, signingIn, signInWithGoogle, logout } = useAuth();
@@ -88,8 +92,21 @@ export function Header({
           </button>
         </nav>
 
-        {/* Zone 3: Live coin balance badge + primary action */}
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        {/* Zone 3: Download App + Live coin balance badge + primary action */}
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          {showDownloadApp && onDownloadApp && (
+            <button
+              type="button"
+              onClick={onDownloadApp}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-extrabold rounded-lg bg-gradient-to-r from-amber-400 via-yellow-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-[#0A0C0F] shadow-[0_0_14px_rgba(251,191,36,0.35)] transition-all whitespace-nowrap shrink-0"
+              aria-label="Download App"
+              title="Install ROAST KILLAR app on your device"
+            >
+              <Download className="w-3.5 h-3.5 stroke-[2.5]" />
+              <span className="hidden sm:inline">Download App</span>
+              <span className="sm:hidden">App</span>
+            </button>
+          )}
           {user && profile ? (
             <>
               <button
@@ -179,6 +196,19 @@ export function Header({
           >
             Support / Help & Contact
           </button>
+          {showDownloadApp && onDownloadApp && (
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                onDownloadApp();
+              }}
+              className="w-full inline-flex items-center justify-center gap-2 py-2.5 text-sm font-extrabold rounded-lg bg-gradient-to-r from-amber-400 via-yellow-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-[#0A0C0F] shadow-lg"
+            >
+              <Download className="w-4 h-4 stroke-[2.5]" />
+              Download App
+            </button>
+          )}
           <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-3">
             {user && profile ? (
               <div className="w-full space-y-2.5">
