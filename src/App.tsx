@@ -143,8 +143,8 @@ function triggerUserCoinCollectAlert(deposit: DepositSubmitResult) {
 
   const showNotif = () => {
     try {
-      new Notification('Your Coin Collect! 🎉', {
-        body: `Your deposit of ₹${formatCoins(deposit.amount)} (${formatCoins(deposit.amount)} Coins) is ready. Tap to collect your coins into your wallet.`,
+      new Notification('Your Coin Collect!', {
+        body: `Your QR payment of ₹${formatCoins(deposit.amount)} is verified. Tap Accept to add ${formatCoins(deposit.amount)} Coins to your account.`,
         tag: `rk-collect-${deposit.depositId}`,
         renotify: true,
         vibrate: [200, 100, 200],
@@ -1014,19 +1014,20 @@ function ArenaShell() {
           onClose={() => setDepositOpen(false)}
           onSubmitted={(result) => {
             setDepositOpen(false);
+            if (!result.screenshotMediaId) return;
             setWalletRefreshSignal((n) => n + 1);
             setCollectError('');
             setCollectedInfo(null);
             setDepositSuccess(result);
             triggerUserCoinCollectAlert(result);
             notify(
-              `Your Coin Collect! 🎉 Tap Collect / Accept ${formatCoins(result.amount)} Coins.`
+              `Your Coin Collect! Tap Accept to add ${formatCoins(result.amount)} Coins.`
             );
           }}
         />
       )}
 
-      {depositSuccess && profile && (
+      {depositSuccess && depositSuccess.screenshotMediaId && profile && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
           role="dialog"
@@ -1041,35 +1042,24 @@ function ArenaShell() {
           }}
         >
           <div
-            className={`w-full max-w-sm bg-[#12151B] border-2 rounded-2xl shadow-2xl p-6 text-center space-y-4 ${
+            className={`w-full max-w-md bg-[#12151B] border-2 rounded-2xl shadow-2xl p-6 space-y-4 ${
               collectedInfo ? 'border-emerald-500/70' : 'border-amber-400/70'
             }`}
           >
-            <div
-              className={`w-16 h-16 mx-auto rounded-full flex items-center justify-center border ${
-                collectedInfo
-                  ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-400'
-                  : 'bg-amber-400/15 border-amber-300/60 text-amber-300'
-              }`}
-            >
-              {collectedInfo ? (
-                <CheckCircle2 className="w-9 h-9" />
-              ) : (
-                <Coins className="w-9 h-9" />
-              )}
-            </div>
-
             {collectedInfo ? (
-              <>
+              <div className="text-center space-y-4">
+                <div className="w-16 h-16 mx-auto rounded-full flex items-center justify-center border bg-emerald-500/15 border-emerald-400/50 text-emerald-400">
+                  <CheckCircle2 className="w-9 h-9" />
+                </div>
                 <div className="space-y-1.5">
                   <h2 className="font-display text-3xl font-extrabold tracking-wide text-white">
-                    Coins Collected!
+                    Coins Added!
                   </h2>
                   <p className="text-sm text-slate-300 leading-relaxed">
                     <span className="font-mono-num font-bold text-emerald-400">
                       +{formatCoins(collectedInfo.amount)} Coins
                     </span>{' '}
-                    added to your live wallet balance and saved in your coin history.
+                    added to your wallet balance and logged in Coin History.
                   </p>
                 </div>
                 <div className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#1C1608] border border-amber-400/45 text-amber-200">
@@ -1105,28 +1095,35 @@ function ArenaShell() {
                     View History
                   </button>
                 </div>
-              </>
+              </div>
             ) : (
-              <>
-                <div className="space-y-2">
-                  <h2 className="font-display text-3xl font-extrabold tracking-wide text-amber-300">
-                    Your Coin Collect! 🎉
-                  </h2>
-                  <p className="text-sm text-slate-200 leading-relaxed">
-                    Your deposit of{' '}
-                    <span className="font-mono-num font-bold text-white">
-                      ₹{formatCoins(depositSuccess.amount)} ({formatCoins(depositSuccess.amount)} Coins)
-                    </span>{' '}
-                    is ready. Tap below to collect your coins into your wallet.
-                  </p>
-                  <p className="text-[11px] text-slate-400">
-                    Payment method: <span className="text-slate-200 font-medium">{depositSuccess.paymentApp}</span>
-                  </p>
+              <div className="space-y-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-full flex items-center justify-center border bg-amber-400/15 border-amber-300/60 text-amber-300 shrink-0">
+                    <Coins className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h2 className="font-display text-2xl font-extrabold tracking-wide text-amber-300 leading-tight">
+                      Your Coin Collect!
+                    </h2>
+                    <p className="text-[11px] text-slate-400">
+                      Payment proof attached via {depositSuccess.paymentApp}
+                    </p>
+                  </div>
                 </div>
 
-                {collectError && <p className="text-xs text-red-400">{collectError}</p>}
-
-                <div className="space-y-2 pt-1">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-[#0A0C0F] border border-amber-400/35">
+                  <p className="text-sm text-slate-100 leading-snug">
+                    Your QR payment of{' '}
+                    <span className="font-mono-num font-bold text-white">
+                      ₹{formatCoins(depositSuccess.amount)}
+                    </span>{' '}
+                    is verified. Tap Accept to add{' '}
+                    <span className="font-mono-num font-bold text-amber-300">
+                      {formatCoins(depositSuccess.amount)} Coins
+                    </span>{' '}
+                    to your account.
+                  </p>
                   <button
                     type="button"
                     disabled={collectingCoins}
@@ -1148,7 +1145,7 @@ function ArenaShell() {
                           // Ignore unsupported vibration
                         }
                         notify(
-                          `+${formatCoins(res.amount)} Coins collected into your wallet!`
+                          `+${formatCoins(res.amount)} Coins added to your wallet!`
                         );
                       } catch (err) {
                         const msg = extractFriendlyError(err, 'Could not collect coins.');
@@ -1166,13 +1163,15 @@ function ArenaShell() {
                         setCollectingCoins(false);
                       }
                     }}
-                    className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-5 text-sm font-extrabold rounded-xl bg-gradient-to-r from-amber-400 via-[#F97316] to-amber-500 hover:brightness-110 disabled:opacity-60 text-[#0A0C0F] shadow-lg"
+                    className="inline-flex items-center justify-center px-5 py-2.5 text-sm font-extrabold rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white shadow-lg shrink-0 whitespace-nowrap"
                   >
-                    <Coins className="w-4 h-4 stroke-[2.5]" />
-                    {collectingCoins
-                      ? 'Collecting Coins...'
-                      : `Collect / Accept ${formatCoins(depositSuccess.amount)} Coins`}
+                    {collectingCoins ? 'Adding...' : 'Accept'}
                   </button>
+                </div>
+
+                {collectError && <p className="text-xs text-red-400">{collectError}</p>}
+
+                <div className="flex justify-end">
                   <button
                     type="button"
                     disabled={collectingCoins}
@@ -1180,12 +1179,12 @@ function ArenaShell() {
                       setDepositSuccess(null);
                       setCollectError('');
                     }}
-                    className="w-full py-2 text-xs font-medium text-slate-400 hover:text-slate-200"
+                    className="text-xs font-medium text-slate-400 hover:text-slate-200"
                   >
-                    Later (View in Wallet)
+                    Wait for Admin
                   </button>
                 </div>
-              </>
+              </div>
             )}
           </div>
         </div>

@@ -8,6 +8,7 @@ interface TeamLobbyBoardProps {
   slots: LobbySlot[];
   selectedSlot?: number | null;
   onSelectSlot?: (slotNumber: number) => void;
+  onKickSlot?: (slot: LobbySlot) => void;
   highlightFfUid?: string;
   adminMode?: boolean;
   compact?: boolean;
@@ -18,6 +19,7 @@ export function TeamLobbyBoard({
   slots,
   selectedSlot = null,
   onSelectSlot,
+  onKickSlot,
   highlightFfUid,
   adminMode = false,
   compact = false,
@@ -108,22 +110,37 @@ export function TeamLobbyBoard({
               </p>
             </div>
             {adminMode && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void handleCopyUid(occupant.ffUid);
-                }}
-                className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-semibold rounded border border-white/12 text-[#FB923C] hover:bg-white/[0.06] shrink-0"
-                title="Copy Free Fire UID"
-              >
-                {copiedUid === occupant.ffUid ? (
-                  <Check className="w-3 h-3" />
-                ) : (
-                  <Copy className="w-3 h-3" />
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleCopyUid(occupant.ffUid);
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-semibold rounded border border-white/12 text-[#FB923C] hover:bg-white/[0.06]"
+                  title="Copy Free Fire UID"
+                >
+                  {copiedUid === occupant.ffUid ? (
+                    <Check className="w-3 h-3" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                  {copiedUid === occupant.ffUid ? 'Copied' : 'Copy'}
+                </button>
+                {onKickSlot && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onKickSlot(occupant);
+                    }}
+                    className="inline-flex items-center px-2 py-1 text-[10px] font-bold rounded bg-red-600/90 hover:bg-red-500 text-white"
+                    title="Kick player from match"
+                  >
+                    Kick
+                  </button>
                 )}
-                {copiedUid === occupant.ffUid ? 'Copied' : 'Copy'}
-              </button>
+              </div>
             )}
           </div>
         ) : (

@@ -15,6 +15,7 @@ import {
   Trash2,
   Trophy,
   Upload,
+  UserPlus,
   Users,
   Volume2,
   VolumeX,
@@ -41,6 +42,7 @@ import {
   isTeamVersusMode,
 } from '../types';
 import {
+  adminAddPlayerToTournamentAtomic,
   approveDepositAtomic,
   approveWithdrawalAtomic,
   createTournament,
@@ -53,6 +55,7 @@ import {
   fetchRoomCredentials,
   fetchTournamentRegistrations,
   isWithdrawalEligible,
+  kickPlayerFromTournamentAtomic,
   refundPlayerEntryAtomic,
   rejectDepositAtomic,
   rejectWithdrawalAtomic,
@@ -280,6 +283,25 @@ export function AdminCommandPanel({
   const [playersRegs, setPlayersRegs] = useState<Registration[]>([]);
   const [loadingPlayers, setLoadingPlayers] = useState(false);
   const [refundingUid, setRefundingUid] = useState<string | null>(null);
+
+  /* ── Kick Player Confirmation Modal State ── */
+  const [kickTarget, setKickTarget] = useState<{
+    tournament: Tournament;
+    reg: Registration;
+  } | null>(null);
+  const [kicking, setKicking] = useState(false);
+
+  /* ── Admin Manually Add Player Modal State ── */
+  const [addPlayerTarget, setAddPlayerTarget] = useState<Tournament | null>(null);
+  const [addMode, setAddMode] = useState<'registered' | 'manual'>('registered');
+  const [selectedAddUid, setSelectedAddUid] = useState('');
+  const [addPlayerSearch, setAddPlayerSearch] = useState('');
+  const [addFfUid, setAddFfUid] = useState('');
+  const [addFfIgn, setAddFfIgn] = useState('');
+  const [addPlayerName, setAddPlayerName] = useState('');
+  const [addPreferredSlot, setAddPreferredSlot] = useState('');
+  const [addingPlayer, setAddingPlayer] = useState(false);
+  const [addPlayerError, setAddPlayerError] = useState('');
 
   /* ── Live All Joined Players State ── */
   const [regsByTid, setRegsByTid] = useState<Record<string, Registration[]>>({});
@@ -680,6 +702,82 @@ export function AdminCommandPanel({
     }
   }
 
+  /* ── Handlers: Kick Player & Manually Add Player ── */
+  async function handleConfirmKick(refundEntryFee: boolean) {
+    if (!kickTarget) return;
+    const { tournament, reg } = kickTarget;
+    setKicking(true);
+    try {
+      const refunded = await kickPlayerFromTournamentAtomic(tournament, reg, refundEntryFee);
+      if (playersTarget?.id === tournament.id) {
+        setPlayersRegs((prev) => prev.filter((r) => r.userId !== reg.userId));
+      }
+      await onRefreshTournaments();
+      setKickTarget(null);
+      if (refundEntryFee && refunded > 0) {
+        showToast(
+          'ok',
+          `Kicked ${reg.ffIgn} from ${tournament.title} and refunded ₹${formatCoins(refunded)} Coins.`
+        );
+      } else {
+        showToast('ok', `Kicked ${reg.ffIgn} from ${tournament.title}. Slot is now open.`);
+      }
+    } catch (err) {
+      showToast('err', extractFriendlyError(err, 'Could not kick player.'));
+    } finally {
+      setKicking(false);
+    }
+  }
+
+  function openAddPlayerModal(t: Tournament) {
+    setAddPlayerTarget(t);
+    setAddMode('registered');
+    setSelectedAddUid('');
+    setAddPlayerSearch('');
+    setAddFfUid('');
+    setAddFfIgn('');
+    setAddPlayerName('');
+    setAddPreferredSlot('');
+    setAddPlayerError('');
+  }
+
+  async function handleAddPlayerSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!addPlayerTarget) return;
+    setAddPlayerError('');
+    const parsedSlot = addPreferredSlot ? Math.round(Number(addPreferredSlot)) : null;
+
+    if (addMode === 'registered' && !selectedAddUid) {
+      setAddPlayerError('Select a registered player or switch to Manual FF UID & IGN.');
+      return;
+    }
+
+    setAddingPlayer(true);
+    try {
+      const result = await adminAddPlayerToTournamentAtomic(addPlayerTarget, {
+        userId: addMode === 'registered' ? selectedAddUid : undefined,
+        playerName: addPlayerName.trim() || addFfIgn.trim(),
+        ffUid: addFfUid.trim(),
+        ffIgn: addFfIgn.trim(),
+        preferredSlot: parsedSlot,
+      });
+      await onRefreshTournaments();
+      if (playersTarget?.id === addPlayerTarget.id) {
+        const freshRegs = await fetchTournamentRegistrations(addPlayerTarget.id);
+        setPlayersRegs(freshRegs);
+      }
+      showToast(
+        'ok',
+        `Added ${addFfIgn.trim()} to ${addPlayerTarget.title} (${result.slotLabel}).`
+      );
+      setAddPlayerTarget(null);
+    } catch (err) {
+      setAddPlayerError(extractFriendlyError(err, 'Could not add player to tournament.'));
+    } finally {
+      setAddingPlayer(false);
+    }
+  }
+
   /* ── Handlers: Send Coins to Winner ── */
   async function handleSendCoins(u: UserProfile) {
     const input = coinInputs[u.uid] || { amount: '', note: '' };
@@ -938,29 +1036,45 @@ export function AdminCommandPanel({
                     key={dep.id}
                     className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-4 rounded-xl bg-[#0A0C0F] border border-[#F97316]/35"
                   >
-                    <div className="space-y-1.5 min-w-0">
-                      <p className="text-xs sm:text-sm font-bold text-[#FB923C] leading-snug">
-                        New Deposit Alert: {dep.playerName} (UID: {ffUidDisplay}) deposited ₹{formatCoins(dep.amount)}!
-                      </p>
-                      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                        <span className="font-display text-3xl sm:text-4xl font-extrabold tracking-wide text-amber-300 font-mono-num leading-none">
-                          ₹{formatCoins(dep.amount)} = {formatCoins(dep.amount)} Coins
-                        </span>
-                        <span className="text-xs font-semibold text-emerald-400">
-                          via {dep.paymentApp || 'UPI App'}
-                        </span>
+                    <div className="flex items-start gap-3.5 min-w-0">
+                      {dep.screenshotMediaId && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMediaId(dep.screenshotMediaId)}
+                          className="shrink-0 w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden border border-[#F97316]/50 bg-[#12151B] hover:opacity-90 transition-opacity"
+                          title="Tap to enlarge payment screenshot proof"
+                        >
+                          <ArenaImage
+                            mediaId={dep.screenshotMediaId}
+                            alt="Payment screenshot proof"
+                            className="w-full h-full object-cover"
+                          />
+                        </button>
+                      )}
+                      <div className="space-y-1.5 min-w-0">
+                        <p className="text-xs sm:text-sm font-bold text-[#FB923C] leading-snug">
+                          New Deposit Alert: {dep.playerName} (UID: {ffUidDisplay}) deposited ₹{formatCoins(dep.amount)}!
+                        </p>
+                        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                          <span className="font-display text-3xl sm:text-4xl font-extrabold tracking-wide text-amber-300 font-mono-num leading-none">
+                            ₹{formatCoins(dep.amount)} = {formatCoins(dep.amount)} Coins
+                          </span>
+                          <span className="text-xs font-semibold text-emerald-400">
+                            via {dep.paymentApp || 'UPI App'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] font-mono-num text-slate-400 break-all">
+                          User ID: {dep.userId}
+                          {' · '}
+                          {dep.utr ? (
+                            <span className="text-amber-200 font-semibold">UTR / Ref: {dep.utr}</span>
+                          ) : (
+                            <span>Paid via QR/UPI</span>
+                          )}
+                          {' · '}
+                          {formatExactDateTime(dep.createdAt)}
+                        </p>
                       </div>
-                      <p className="text-[11px] font-mono-num text-slate-400 break-all">
-                        User ID: {dep.userId}
-                        {' · '}
-                        {dep.utr ? (
-                          <span className="text-amber-200 font-semibold">UTR / Ref: {dep.utr}</span>
-                        ) : (
-                          <span>Paid via QR/UPI</span>
-                        )}
-                        {' · '}
-                        {formatExactDateTime(dep.createdAt)}
-                      </p>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -1571,7 +1685,10 @@ export function AdminCommandPanel({
           category: 'deposits' | 'joins' | 'withdrawals';
           typeLabel: string;
           playerName: string;
+          email: string;
           ffUid: string;
+          currentBalance: number | null;
+          screenshotMediaId: string;
           upiOrAccount: string;
           utr: string;
           amount: number;
@@ -1597,7 +1714,10 @@ export function AdminCommandPanel({
               category: 'deposits',
               typeLabel: 'Deposit',
               playerName: d.playerName || prof?.displayName || 'Player',
+              email: d.playerEmail || prof?.email || '',
               ffUid: d.playerFfUid || prof?.ffUid || '',
+              currentBalance: prof ? Number(prof.walletBalance) || 0 : null,
+              screenshotMediaId: d.screenshotMediaId || '',
               upiOrAccount: d.paymentApp ? `via ${d.paymentApp}` : d.payerUpiId || '',
               utr: d.utr || '',
               amount: Number(d.amount) || 0,
@@ -1610,6 +1730,7 @@ export function AdminCommandPanel({
             };
           }),
           ...allJoinedEntries.map(({ tournament, reg }): HistoryRow => {
+            const prof = usersByUid.get(reg.userId);
             const statusLabel: HistoryRow['statusLabel'] =
               reg.payoutStatus === 'refunded'
                 ? 'Refunded'
@@ -1623,7 +1744,10 @@ export function AdminCommandPanel({
               category: 'joins',
               typeLabel: 'Match Join',
               playerName: reg.ffIgn || reg.playerName || 'Player',
+              email: prof?.email || '',
               ffUid: reg.ffUid || '',
+              currentBalance: prof ? Number(prof.walletBalance) || 0 : null,
+              screenshotMediaId: '',
               upiOrAccount: '',
               utr: '',
               amount: Number(reg.entryPaid) || 0,
@@ -1654,7 +1778,10 @@ export function AdminCommandPanel({
               category: 'withdrawals',
               typeLabel: 'Withdrawal',
               playerName: w.playerName || prof?.displayName || 'Player',
+              email: w.playerEmail || prof?.email || '',
               ffUid: w.playerFfUid || prof?.ffUid || '',
+              currentBalance: prof ? Number(prof.walletBalance) || 0 : null,
+              screenshotMediaId: '',
               upiOrAccount,
               utr: w.adminNote || '',
               amount: Number(w.amount) || 0,
@@ -1674,6 +1801,7 @@ export function AdminCommandPanel({
           if (!q) return true;
           return (
             r.playerName.toLowerCase().includes(q) ||
+            r.email.toLowerCase().includes(q) ||
             r.ffUid.toLowerCase().includes(q) ||
             r.upiOrAccount.toLowerCase().includes(q) ||
             r.utr.toLowerCase().includes(q) ||
@@ -1749,9 +1877,10 @@ export function AdminCommandPanel({
                   <thead>
                     <tr className="border-b border-white/[0.08] text-xs text-slate-400 text-left">
                       <th className="py-3 px-4 font-medium">Type</th>
-                      <th className="py-3 px-3 font-medium">Player &amp; FF UID</th>
-                      <th className="py-3 px-3 font-medium">Payment App / Details</th>
-                      <th className="py-3 px-3 font-medium text-right">Amount / Coins</th>
+                      <th className="py-3 px-3 font-medium">Name, Email &amp; FF UID</th>
+                      <th className="py-3 px-3 font-medium">Payment Proof / Details</th>
+                      <th className="py-3 px-3 font-medium text-right">Coins Added / Used</th>
+                      <th className="py-3 px-3 font-medium text-right">Wallet Balance</th>
                       <th className="py-3 px-3 font-medium">Match Mode Joined</th>
                       <th className="py-3 px-3 font-medium">Exact Date &amp; Time</th>
                       <th className="py-3 px-4 font-medium text-right">Status</th>
@@ -1783,8 +1912,13 @@ export function AdminCommandPanel({
                           <td className={`py-3.5 px-4 text-xs font-semibold whitespace-nowrap ${typeCls}`}>
                             {row.typeLabel}
                           </td>
-                          <td className="py-3.5 px-3 min-w-[160px]">
+                          <td className="py-3.5 px-3 min-w-[180px]">
                             <p className="text-xs font-semibold text-white">{row.playerName}</p>
+                            {row.email && (
+                              <p className="text-[11px] text-slate-400 truncate max-w-[200px]">
+                                {row.email}
+                              </p>
+                            )}
                             <div className="inline-flex items-center gap-1.5 text-[11px] font-mono-num text-slate-400">
                               <span>{row.ffUid ? `UID: ${row.ffUid}` : 'UID: —'}</span>
                               {row.ffUid && (
@@ -1826,7 +1960,17 @@ export function AdminCommandPanel({
                                 </button>
                               </div>
                             )}
-                            {!row.upiOrAccount && !row.utr && (
+                            {row.screenshotMediaId && (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewMediaId(row.screenshotMediaId)}
+                                className="inline-flex items-center gap-1 mt-1 text-[11px] font-semibold text-sky-400 hover:underline"
+                              >
+                                <ImageIcon className="w-3 h-3" />
+                                View Proof
+                              </button>
+                            )}
+                            {!row.upiOrAccount && !row.utr && !row.screenshotMediaId && (
                               <span className="text-slate-600">—</span>
                             )}
                           </td>
@@ -1836,9 +1980,14 @@ export function AdminCommandPanel({
                             }`}
                           >
                             {row.amountSign}₹{formatCoins(row.amount)}
-                            <span className="block text-[10px] font-normal text-slate-500">
-                              {formatCoins(row.amount)} Coins
+                            <span className="block text-[10px] font-normal text-slate-400">
+                              {row.amountSign}{formatCoins(row.amount)} Coins
                             </span>
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono-num text-xs text-amber-300 whitespace-nowrap">
+                            {row.currentBalance !== null
+                              ? `${formatCoins(row.currentBalance)} Coins`
+                              : '—'}
                           </td>
                           <td className="py-3.5 px-3 min-w-[170px] text-xs">
                             {row.modeLabel ? (
@@ -1971,10 +2120,19 @@ export function AdminCommandPanel({
                             type="button"
                             onClick={() => void openPlayersModal(t)}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-md bg-[#181C24] hover:bg-[#1F242E] border border-white/10 text-slate-200"
-                            title="View joined players and refund entry fee"
+                            title="View joined players, kick or refund entry fee"
                           >
                             <Users className="w-3.5 h-3.5" />
                             Players
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openAddPlayerModal(t)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-md bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/35 text-emerald-300"
+                            title="Manually add a player into this match"
+                          >
+                            <UserPlus className="w-3.5 h-3.5" />
+                            Add Player
                           </button>
                           <button
                             type="button"
@@ -2150,6 +2308,14 @@ export function AdminCommandPanel({
                     </select>
                     <button
                       type="button"
+                      onClick={() => openAddPlayerModal(activeLobbyTournament)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      + Add Player
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => void handleCopyRoster()}
                       className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white"
                     >
@@ -2178,6 +2344,33 @@ export function AdminCommandPanel({
                   tournament={activeLobbyTournament}
                   slots={lobbySlotsFromRegs}
                   adminMode
+                  onKickSlot={(slot) => {
+                    const matchReg = (regsByTid[activeLobbyTournament.id] || []).find(
+                      (r) => r.slotNumber === slot.slotNumber && r.payoutStatus !== 'refunded'
+                    );
+                    const fallbackReg: Registration = {
+                      tournamentId: activeLobbyTournament.id,
+                      userId: `manual_${slot.ffUid}`,
+                      playerName: slot.ffIgn,
+                      ffUid: slot.ffUid,
+                      ffIgn: slot.ffIgn,
+                      slotNumber: slot.slotNumber,
+                      team: slot.team,
+                      teamSlotNumber: slot.teamSlotNumber,
+                      entryPaid: 0,
+                      kills: 0,
+                      rank: 0,
+                      rankPrize: 0,
+                      totalPrize: 0,
+                      payoutStatus: 'pending',
+                      createdAt: slot.createdAt as Registration['createdAt'],
+                      updatedAt: slot.createdAt as Registration['updatedAt'],
+                    };
+                    setKickTarget({
+                      tournament: activeLobbyTournament,
+                      reg: matchReg || fallbackReg,
+                    });
+                  }}
                 />
               </div>
             )}
@@ -2302,21 +2495,31 @@ export function AdminCommandPanel({
                             {formatDateTimeShort(reg.createdAt)}
                           </td>
                           <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                            {isRefunded ? (
-                              <span className="text-xs font-medium text-amber-400">Refunded</span>
-                            ) : isPaid ? (
-                              <span className="text-xs font-medium text-emerald-400">Paid</span>
-                            ) : (
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {isRefunded ? (
+                                <span className="text-xs font-medium text-amber-400">Refunded</span>
+                              ) : isPaid ? (
+                                <span className="text-xs font-medium text-emerald-400">Paid</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={refundingKey === rowKey}
+                                  onClick={() => void handleRefundFromList(tournament, reg)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/15 disabled:opacity-50"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                  {refundingKey === rowKey ? 'Refunding...' : 'Refund'}
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                disabled={refundingKey === rowKey}
-                                onClick={() => void handleRefundFromList(tournament, reg)}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/15 disabled:opacity-50"
+                                onClick={() => setKickTarget({ tournament, reg })}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-md bg-red-600/20 hover:bg-red-600/35 border border-red-500/40 text-red-300"
                               >
-                                <RotateCcw className="w-3 h-3" />
-                                {refundingKey === rowKey ? 'Refunding...' : 'Refund'}
+                                <Trash2 className="w-3 h-3" />
+                                Kick
                               </button>
-                            )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -2660,12 +2863,10 @@ export function AdminCommandPanel({
             <div className="px-5 py-4 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="font-display text-2xl font-bold text-white">
-                  Deposits &amp; Auto-Approval Log
+                  Deposits &amp; Coin Approval Log
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Deposits with a payment screenshot are{' '}
-                  <span className="text-emerald-400 font-semibold">automatically accepted</span> (₹1
-                  = 1 Coin) and appear here instantly with their screenshot for verification.
+                  Deposits require a payment screenshot and appear here live for verification.
                 </p>
               </div>
               <button
@@ -3642,14 +3843,24 @@ export function AdminCommandPanel({
                   {playersTarget.title} · Entry Fee: ₹{formatCoins(playersTarget.entryFee)}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setPlayersTarget(null)}
-                className="text-slate-400 hover:text-white"
-                aria-label="Close"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openAddPlayerModal(playersTarget)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  + Add Player
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPlayersTarget(null)}
+                  className="text-slate-400 hover:text-white"
+                  aria-label="Close"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             <div className="p-6 overflow-y-auto flex-1">
@@ -3686,22 +3897,32 @@ export function AdminCommandPanel({
                           <td className="py-3 px-2 text-right font-mono-num text-xs text-slate-200">
                             ₹{formatCoins(reg.entryPaid)}
                           </td>
-                          <td className="py-3 pl-3 text-right">
-                            {isRefunded ? (
-                              <span className="text-xs font-medium text-amber-400">Refunded</span>
-                            ) : reg.payoutStatus === 'paid' ? (
-                              <span className="text-xs font-medium text-emerald-400">Paid</span>
-                            ) : (
+                          <td className="py-3 pl-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {isRefunded ? (
+                                <span className="text-xs font-medium text-amber-400">Refunded</span>
+                              ) : reg.payoutStatus === 'paid' ? (
+                                <span className="text-xs font-medium text-emerald-400">Paid</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={refundingUid === reg.userId}
+                                  onClick={() => void handleRefundPlayer(reg)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/15 disabled:opacity-50"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                  {refundingUid === reg.userId ? 'Refunding...' : 'Refund'}
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                disabled={refundingUid === reg.userId}
-                                onClick={() => void handleRefundPlayer(reg)}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md border border-amber-500/40 text-amber-300 hover:bg-amber-500/15 disabled:opacity-50"
+                                onClick={() => setKickTarget({ tournament: playersTarget, reg })}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-md bg-red-600/20 hover:bg-red-600/35 border border-red-500/40 text-red-300"
                               >
-                                <RotateCcw className="w-3 h-3" />
-                                {refundingUid === reg.userId ? 'Refunding...' : 'Refund'}
+                                <Trash2 className="w-3 h-3" />
+                                Kick
                               </button>
-                            )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -3757,6 +3978,318 @@ export function AdminCommandPanel({
           </div>
         </div>
       )}
+
+      {/* ─────────────── MODAL: KICK PLAYER CONFIRMATION ─────────────── */}
+      {kickTarget && (() => {
+        const { tournament, reg } = kickTarget;
+        const canRefund =
+          reg.payoutStatus !== 'refunded' &&
+          Number(reg.entryPaid) > 0 &&
+          !reg.userId.startsWith('manual_');
+        const assign = getSlotAssignment(reg.slotNumber, tournament.mode, tournament.totalSlots);
+        return (
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !kicking) setKickTarget(null);
+            }}
+          >
+            <div className="w-full max-w-md bg-[#12151B] border border-red-500/40 rounded-2xl overflow-hidden shadow-2xl">
+              <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between">
+                <h3 className="font-display text-2xl font-bold text-red-400">
+                  Kick Player from Match?
+                </h3>
+                <button
+                  type="button"
+                  disabled={kicking}
+                  onClick={() => setKickTarget(null)}
+                  className="text-slate-400 hover:text-white disabled:opacity-50"
+                  aria-label="Close kick modal"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="p-6 space-y-4">
+                <div className="p-3.5 rounded-xl bg-[#0A0C0F] border border-white/[0.08] space-y-1 text-xs">
+                  <p className="text-sm font-bold text-white">{reg.ffIgn}</p>
+                  <p className="text-slate-400 font-mono-num">
+                    UID: {reg.ffUid} · {reg.playerName}
+                  </p>
+                  <p className="text-[#FB923C] font-semibold">
+                    {tournament.title} · {assign.label}
+                  </p>
+                  <p className="text-slate-300 font-mono-num">
+                    Entry Paid: ₹{formatCoins(reg.entryPaid)} Coins
+                  </p>
+                </div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Removing this player frees up <strong className="text-white">{assign.label}</strong>{' '}
+                  immediately so another player can join.
+                </p>
+                <div className="flex flex-col gap-2">
+                  {canRefund && (
+                    <button
+                      type="button"
+                      disabled={kicking}
+                      onClick={() => void handleConfirmKick(true)}
+                      className="w-full py-2.5 px-4 text-xs sm:text-sm font-bold rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white"
+                    >
+                      {kicking
+                        ? 'Processing...'
+                        : `Kick & Refund (+₹${formatCoins(reg.entryPaid)} Coins)`}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={kicking}
+                    onClick={() => void handleConfirmKick(false)}
+                    className="w-full py-2.5 px-4 text-xs sm:text-sm font-bold rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white"
+                  >
+                    {kicking ? 'Kicking...' : 'Kick Only (No Refund)'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={kicking}
+                    onClick={() => setKickTarget(null)}
+                    className="w-full py-2 px-4 text-xs font-semibold rounded-xl border border-white/12 text-slate-300 hover:bg-white/[0.05] disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ─────────────── MODAL: MANUALLY ADD PLAYER (ADMIN) ─────────────── */}
+      {addPlayerTarget && (() => {
+        const occupiedSlots = new Set(
+          (regsByTid[addPlayerTarget.id] || [])
+            .filter((r) => r.payoutStatus !== 'refunded')
+            .map((r) => Number(r.slotNumber))
+        );
+        const totalSlots = Math.max(2, Number(addPlayerTarget.totalSlots) || 2);
+        const openSlotNumbers: number[] = [];
+        for (let i = 1; i <= totalSlots; i++) {
+          if (!occupiedSlots.has(i)) openSlotNumbers.push(i);
+        }
+        const searchQ = addPlayerSearch.trim().toLowerCase();
+        const filteredUsers = allUsers.filter((u) => {
+          if (!searchQ) return true;
+          return (
+            (u.displayName || '').toLowerCase().includes(searchQ) ||
+            (u.email || '').toLowerCase().includes(searchQ) ||
+            (u.ffUid || '').toLowerCase().includes(searchQ) ||
+            (u.ffIgn || '').toLowerCase().includes(searchQ)
+          );
+        });
+
+        return (
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !addingPlayer) setAddPlayerTarget(null);
+            }}
+          >
+            <form
+              onSubmit={handleAddPlayerSubmit}
+              className="w-full max-w-lg max-h-[90vh] flex flex-col bg-[#12151B] border border-white/12 rounded-2xl overflow-hidden shadow-2xl"
+            >
+              <div className="px-6 py-4 border-b border-white/[0.08] flex items-start justify-between gap-4">
+                <div>
+                  <h3 className="font-display text-2xl font-bold text-white flex items-center gap-2">
+                    <UserPlus className="w-5 h-5 text-emerald-400" />
+                    Add Player to Match
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {addPlayerTarget.title} · {openSlotNumbers.length} open slot
+                    {openSlotNumbers.length === 1 ? '' : 's'} left
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={addingPlayer}
+                  onClick={() => setAddPlayerTarget(null)}
+                  className="text-slate-400 hover:text-white"
+                  aria-label="Close add player modal"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-6 space-y-4 overflow-y-auto flex-1">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddMode('registered');
+                      setAddPlayerError('');
+                    }}
+                    className={`py-2 px-3 text-xs font-semibold rounded-lg border transition-colors ${
+                      addMode === 'registered'
+                        ? 'bg-[#F97316] border-[#F97316] text-white'
+                        : 'bg-[#0A0C0F] border-white/12 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Registered User
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddMode('manual');
+                      setSelectedAddUid('');
+                      setAddPlayerError('');
+                    }}
+                    className={`py-2 px-3 text-xs font-semibold rounded-lg border transition-colors ${
+                      addMode === 'manual'
+                        ? 'bg-[#F97316] border-[#F97316] text-white'
+                        : 'bg-[#0A0C0F] border-white/12 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Manual FF UID &amp; IGN
+                  </button>
+                </div>
+
+                {addMode === 'registered' && (
+                  <div className="space-y-2">
+                    <label className="block text-xs font-medium text-slate-300">
+                      Select Registered Player
+                    </label>
+                    <input
+                      type="text"
+                      value={addPlayerSearch}
+                      onChange={(e) => setAddPlayerSearch(e.target.value)}
+                      placeholder="Filter by name, email, FF UID, or IGN..."
+                      className="w-full px-3 py-2 text-xs rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
+                    />
+                    <select
+                      value={selectedAddUid}
+                      onChange={(e) => {
+                        const uid = e.target.value;
+                        setSelectedAddUid(uid);
+                        const u = allUsers.find((item) => item.uid === uid);
+                        if (u) {
+                          setAddPlayerName(u.displayName || u.ffIgn || '');
+                          setAddFfUid(u.ffUid || '');
+                          setAddFfIgn(u.ffIgn || u.displayName || '');
+                        }
+                      }}
+                      className="w-full px-3 py-2.5 text-xs rounded-lg bg-[#0A0C0F] border border-white/12 text-white focus:border-[#F97316]"
+                      required
+                    >
+                      <option value="">-- Choose a player --</option>
+                      {filteredUsers.map((u) => (
+                        <option key={u.uid} value={u.uid}>
+                          {u.displayName || u.email} {u.ffIgn ? `(${u.ffIgn})` : ''}{' '}
+                          {u.ffUid ? `· UID: ${u.ffUid}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Free Fire UID *
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={addFfUid}
+                      onChange={(e) => setAddFfUid(e.target.value.replace(/[^0-9]/g, ''))}
+                      placeholder="e.g. 1234567890"
+                      maxLength={FIELD_LIMITS.FF_UID_MAX}
+                      className="w-full px-3 py-2.5 text-sm font-mono-num rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Free Fire Nickname (IGN) *
+                    </label>
+                    <input
+                      type="text"
+                      value={addFfIgn}
+                      onChange={(e) => setAddFfIgn(e.target.value)}
+                      placeholder="In-game nickname"
+                      maxLength={FIELD_LIMITS.FF_IGN_MAX}
+                      className="w-full px-3 py-2.5 text-sm rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
+                      required
+                    />
+                  </div>
+                </div>
+
+                {addMode === 'manual' && (
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Player Name (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={addPlayerName}
+                      onChange={(e) => setAddPlayerName(e.target.value)}
+                      placeholder="Defaults to Free Fire Nickname"
+                      maxLength={FIELD_LIMITS.DISPLAY_NAME_MAX}
+                      className="w-full px-3 py-2.5 text-sm rounded-lg bg-[#0A0C0F] border border-white/12 text-white placeholder:text-slate-600 focus:border-[#F97316]"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Choose Slot
+                  </label>
+                  <select
+                    value={addPreferredSlot}
+                    onChange={(e) => setAddPreferredSlot(e.target.value)}
+                    className="w-full px-3 py-2.5 text-xs rounded-lg bg-[#0A0C0F] border border-white/12 text-white focus:border-[#F97316]"
+                  >
+                    <option value="">Auto — Next Open Slot</option>
+                    {openSlotNumbers.map((slotNum) => {
+                      const info = getSlotAssignment(
+                        slotNum,
+                        addPlayerTarget.mode,
+                        totalSlots
+                      );
+                      return (
+                        <option key={slotNum} value={String(slotNum)}>
+                          {info.label} (Slot #{slotNum})
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                {addPlayerError && (
+                  <p className="text-xs font-medium text-red-400 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
+                    {addPlayerError}
+                  </p>
+                )}
+              </div>
+
+              <div className="px-6 py-4 border-t border-white/[0.08] flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={addingPlayer}
+                  onClick={() => setAddPlayerTarget(null)}
+                  className="px-4 py-2 text-xs font-semibold rounded-lg border border-white/12 text-slate-300 hover:bg-white/[0.05] disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={addingPlayer || openSlotNumbers.length === 0}
+                  className="px-5 py-2 text-xs sm:text-sm font-bold rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white"
+                >
+                  {addingPlayer ? 'Adding...' : 'Add Player to Match'}
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
     </section>
   );
 }

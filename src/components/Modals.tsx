@@ -1,4 +1,4 @@
-import { FormEvent, ReactNode, useEffect, useState } from 'react';
+import { ChangeEvent, FormEvent, ReactNode, useEffect, useState } from 'react';
 import {
   Bell,
   Check,
@@ -7,6 +7,7 @@ import {
   KeyRound,
   Lock,
   Trophy,
+  Upload,
   Wallet,
   X,
 } from 'lucide-react';
@@ -49,6 +50,7 @@ import {
   getRoomUnlockTimeMs,
   isRoomWindowOpen,
 } from '../lib/formatters';
+import { CompressedImage, compressImageFile } from '../lib/imageUtils';
 import { ArenaImage } from './ArenaImage';
 
 function ModalFrame({
@@ -437,7 +439,7 @@ export function JoinMatchModal({
               type="submit"
               className="px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white"
             >
-              OK — Pick Team &amp; Slot
+              OK
             </button>
           </div>
         </form>
@@ -938,6 +940,8 @@ export function DepositModal({
 
   const [amount, setAmount] = useState('40');
   const [selectedApp, setSelectedApp] = useState<DepositAppOption>('FamPay');
+  const [screenshot, setScreenshot] = useState<CompressedImage | null>(null);
+  const [compressing, setCompressing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -1006,6 +1010,31 @@ export function DepositModal({
     }
   }
 
+  async function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setError('Please upload a valid image screenshot (JPG, PNG, or WEBP).');
+      return;
+    }
+    setError('');
+    setCompressing(true);
+    try {
+      const compressed = await compressImageFile(file, {
+        maxWidth: 720,
+        maxHeight: 1100,
+        quality: 0.68,
+        maxDataUrlLength: 260000,
+      });
+      setScreenshot(compressed);
+    } catch (err) {
+      setError(extractFriendlyError(err, 'Could not process screenshot image.'));
+    } finally {
+      setCompressing(false);
+    }
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
@@ -1020,9 +1049,19 @@ export function DepositModal({
       );
       return;
     }
+    if (!screenshot) {
+      setError('Upload your real payment screenshot first to unlock Submit Deposit.');
+      return;
+    }
     setSubmitting(true);
     try {
-      const result = await submitDepositRequest(profile, numAmount, selectedApp, '');
+      const result = await submitDepositRequest(
+        profile,
+        numAmount,
+        selectedApp,
+        screenshot.dataUrl,
+        screenshot.mimeType
+      );
       onSubmitted(result);
     } catch (err) {
       setError(extractFriendlyError(err, 'Could not submit deposit. Please try again.'));
@@ -1031,10 +1070,17 @@ export function DepositModal({
     }
   }
 
+  const canSubmit =
+    !submitting &&
+    !compressing &&
+    Boolean(screenshot) &&
+    numericAmount >= FIELD_LIMITS.DEPOSIT_MIN &&
+    numericAmount <= FIELD_LIMITS.DEPOSIT_MAX;
+
   return (
     <ModalFrame
       title="Add Money / Deposit"
-      subtitle="₹1 = 1 Coin · Live Admin Approval"
+      subtitle="₹1 = 1 Coin · Payment screenshot required before coin collection"
       onClose={onClose}
       maxWidth="max-w-xl"
     >
@@ -1140,8 +1186,8 @@ export function DepositModal({
               </div>
 
               <p className="text-[11px] text-slate-400 leading-relaxed">
-                Select an amount and tap your UPI app below, then click{' '}
-                <span className="text-slate-200 font-medium">Submit Deposit</span>.
+                Complete your payment to <span className="text-slate-200 font-medium">{effectiveUpiId}</span>,
+                then upload your real payment screenshot below to unlock <span className="text-slate-200 font-medium">Submit Deposit</span>.
               </p>
             </div>
           </div>
@@ -1167,23 +1213,84 @@ export function DepositModal({
             </div>
           </div>
 
+          {/* Required Real Payment Screenshot Upload */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-xs font-medium text-slate-200">
+                Upload Payment Screenshot <span className="text-red-400">*</span>
+              </span>
+              {screenshot && (
+                <button
+                  type="button"
+                  onClick={() => setScreenshot(null)}
+                  className="text-[11px] text-red-400 hover:underline"
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+            <label
+              className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#0A0C0F] border border-dashed transition-colors cursor-pointer ${
+                screenshot
+                  ? 'border-emerald-500/60'
+                  : 'border-white/25 hover:border-[#F97316]/70'
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <Upload
+                  className={`w-4 h-4 shrink-0 ${
+                    screenshot ? 'text-emerald-400' : 'text-[#FB923C]'
+                  }`}
+                />
+                <span className="text-xs text-slate-300 truncate">
+                  {compressing
+                    ? 'Verifying image...'
+                    : screenshot
+                    ? `Payment proof attached (${Math.round(screenshot.sizeBytes / 1024)} KB)`
+                    : 'Tap to upload your real payment screenshot (required)'}
+                </span>
+              </div>
+              <span className="text-xs font-semibold text-[#FB923C] shrink-0">
+                {screenshot ? 'Change' : 'Choose'}
+              </span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(e) => void handleFileChange(e)}
+                className="sr-only"
+              />
+            </label>
+            {screenshot && (
+              <img
+                src={screenshot.dataUrl}
+                alt="Payment screenshot preview"
+                className="mt-3 max-h-44 w-full rounded-lg border border-emerald-500/30 object-contain bg-[#0A0C0F]"
+              />
+            )}
+          </div>
+
           {error && <p className="text-xs text-red-400">{error}</p>}
 
-          <div className="pt-2 flex items-center justify-end gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-xs font-semibold rounded-lg border border-white/12 text-slate-200 hover:bg-white/[0.05]"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="px-6 py-2.5 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-60 text-white"
-            >
-              {submitting ? 'Submitting...' : 'Submit Deposit'}
-            </button>
+          <div className="pt-2 flex items-center justify-between gap-3">
+            <span className="text-[11px] text-slate-500">
+              {screenshot ? 'Proof attached — ready to submit.' : 'Locked until screenshot is uploaded.'}
+            </span>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 text-xs font-semibold rounded-lg border border-white/12 text-slate-200 hover:bg-white/[0.05]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!canSubmit}
+                className="px-6 py-2.5 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-45 disabled:cursor-not-allowed text-white"
+              >
+                {submitting ? 'Submitting...' : 'Submit Deposit'}
+              </button>
+            </div>
           </div>
         </form>
       )}

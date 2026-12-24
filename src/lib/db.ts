@@ -693,34 +693,33 @@ export interface DepositSubmitResult {
   amount: number;
   paymentApp: string;
   utr: string;
+  screenshotMediaId: string;
   status: 'pending';
 }
-
-const UTR_REF_PATTERN = /^[a-zA-Z0-9\-_]{4,24}$/;
 
 export async function submitDepositRequest(
   userProfile: UserProfile,
   amount: number,
   paymentApp = 'PhonePe',
-  utr = ''
+  screenshotDataUrl?: string,
+  screenshotMimeType?: AllowedMimeType
 ): Promise<DepositSubmitResult> {
   const cleanAmount = Math.round(amount);
   const cleanApp = paymentApp.trim().slice(0, 40) || 'UPI App';
-  const cleanUtr = utr.replace(/\s+/g, '').trim();
 
   if (cleanAmount < FIELD_LIMITS.DEPOSIT_MIN || cleanAmount > FIELD_LIMITS.DEPOSIT_MAX) {
     throw new Error(
       `Deposit amount must be between ₹${FIELD_LIMITS.DEPOSIT_MIN} and ₹${FIELD_LIMITS.DEPOSIT_MAX}.`
     );
   }
-  if (cleanUtr && !UTR_REF_PATTERN.test(cleanUtr)) {
-    throw new Error(
-      'Please enter a valid UTR / Reference ID (4–24 letters or digits), or leave it blank if you paid via QR/UPI.'
-    );
+  if (!screenshotDataUrl || !screenshotMimeType || !screenshotDataUrl.startsWith('data:image/')) {
+    throw new Error('Please upload your real payment screenshot before submitting.');
   }
 
+  const mediaId = makeSafeId('proof');
   const depositId = makeSafeId('dep');
   const uRef = doc(db, 'users', userProfile.uid);
+  const mediaRef = doc(db, 'media', mediaId);
   const depRef = doc(db, 'deposits', depositId);
 
   try {
@@ -740,6 +739,14 @@ export async function submitDepositRequest(
         .trim()
         .slice(0, FIELD_LIMITS.FF_UID_MAX);
 
+      tx.set(mediaRef, {
+        ownerId: userProfile.uid,
+        purpose: 'deposit_screenshot',
+        mimeType: screenshotMimeType,
+        dataUrl: screenshotDataUrl.slice(0, FIELD_LIMITS.MEDIA_DATA_URL_MAX),
+        createdAt: serverTimestamp(),
+      });
+
       tx.set(depRef, {
         userId: userProfile.uid,
         playerName: safeName,
@@ -748,8 +755,8 @@ export async function submitDepositRequest(
         payerUpiId: '',
         paymentApp: cleanApp,
         amount: cleanAmount,
-        utr: cleanUtr,
-        screenshotMediaId: '',
+        utr: '',
+        screenshotMediaId: mediaId,
         status: 'pending',
         adminNote: '',
         createdAt: serverTimestamp(),
@@ -760,7 +767,8 @@ export async function submitDepositRequest(
         depositId,
         amount: cleanAmount,
         paymentApp: cleanApp,
-        utr: cleanUtr,
+        utr: '',
+        screenshotMediaId: mediaId,
         status: 'pending',
       };
     });
@@ -799,6 +807,9 @@ export async function collectDepositCoinsAtomic(
       if (dData.userId !== userId) {
         throw new Error('You can only collect coins from your own deposit.');
       }
+      if (!dData.screenshotMediaId) {
+        throw new Error('Payment screenshot proof is required before collecting coins.');
+      }
       if (dData.status === 'approved') {
         throw new Error('Coins for this deposit have already been credited to your wallet.');
       }
@@ -811,7 +822,7 @@ export async function collectDepositCoinsAtomic(
 
       tx.update(depRef, {
         status: 'approved',
-        adminNote: 'Collected by player',
+        adminNote: 'Accepted by player (screenshot proof attached)',
         updatedAt: serverTimestamp(),
       });
 
@@ -844,6 +855,7 @@ export async function collectDepositCoinsAtomic(
       (err.message.includes('already been credited') ||
         err.message.includes('no longer active') ||
         err.message.includes('only collect') ||
+        err.message.includes('screenshot proof') ||
         err.message.includes('not found'))
     ) {
       throw err;
@@ -1631,6 +1643,223 @@ export async function refundPlayerEntryAtomic(
       err,
       OperationType.WRITE,
       `tournaments/${tournament.id}/registrations/${registration.userId}`
+    );
+  }
+}
+
+export async function kickPlayerFromTournamentAtomic(
+  tournament: Tournament,
+  registration: Registration,
+  refundEntryFee: boolean
+): Promise<number> {
+  const tRef = doc(db, 'tournaments', tournament.id);
+  const regRef = doc(db, 'tournaments', tournament.id, 'registrations', registration.userId);
+  const slotRef = doc(
+    db,
+    'tournaments',
+    tournament.id,
+    'lobbySlots',
+    String(Math.round(Number(registration.slotNumber) || 0))
+  );
+  const isRealUser = !registration.userId.startsWith('manual_');
+  const uRef = doc(db, 'users', registration.userId);
+  const txId = makeSafeId('kick');
+  const txRef = doc(db, 'walletTransactions', txId);
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const [tSnap, regSnap, slotSnap, uSnap] = await Promise.all([
+        tx.get(tRef),
+        tx.get(regRef),
+        tx.get(slotRef),
+        refundEntryFee && isRealUser ? tx.get(uRef) : Promise.resolve(null),
+      ]);
+
+      let refundAmount = 0;
+      let wasActive = false;
+
+      if (regSnap.exists()) {
+        const regData = regSnap.data() as Registration;
+        wasActive = regData.payoutStatus !== 'refunded';
+        if (refundEntryFee && isRealUser && wasActive && uSnap && uSnap.exists()) {
+          refundAmount = Math.max(0, Number(regData.entryPaid) || 0);
+          if (refundAmount > 0) {
+            const uData = uSnap.data() as UserProfile;
+            tx.update(uRef, {
+              walletBalance: (Number(uData.walletBalance) || 0) + refundAmount,
+              updatedAt: serverTimestamp(),
+            });
+            tx.set(txRef, {
+              userId: registration.userId,
+              type: 'entry_refund',
+              amount: refundAmount,
+              direction: 'credit',
+              label: `Kicked & Refunded: ${tournament.title}`.slice(0, 140),
+              tournamentId: tournament.id,
+              refId: tournament.id,
+              createdAt: serverTimestamp(),
+            });
+          }
+        }
+        tx.delete(regRef);
+      }
+
+      if (slotSnap.exists()) {
+        tx.delete(slotRef);
+      }
+
+      if (tSnap.exists() && (wasActive || slotSnap.exists())) {
+        const tData = tSnap.data() as Omit<Tournament, 'id'>;
+        tx.update(tRef, {
+          filledSlots: Math.max(0, (Number(tData.filledSlots) || 0) - 1),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      return refundAmount;
+    });
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      OperationType.DELETE,
+      `tournaments/${tournament.id}/registrations/${registration.userId}`
+    );
+  }
+}
+
+export interface AdminAddPlayerInput {
+  userId?: string;
+  playerName: string;
+  ffUid: string;
+  ffIgn: string;
+  preferredSlot?: number | null;
+}
+
+export async function adminAddPlayerToTournamentAtomic(
+  tournament: Tournament,
+  input: AdminAddPlayerInput
+): Promise<{ slotNumber: number; slotLabel: string; userId: string }> {
+  const cleanFfUid = input.ffUid.replace(/[^0-9]/g, '').trim();
+  const cleanFfIgn = input.ffIgn.trim().slice(0, FIELD_LIMITS.FF_IGN_MAX);
+  const cleanName = (input.playerName.trim() || cleanFfIgn).slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX);
+
+  if (cleanFfUid.length < FIELD_LIMITS.FF_UID_MIN || cleanFfUid.length > FIELD_LIMITS.FF_UID_MAX) {
+    throw new Error(
+      `Free Fire UID must be ${FIELD_LIMITS.FF_UID_MIN}–${FIELD_LIMITS.FF_UID_MAX} digits.`
+    );
+  }
+  if (cleanFfIgn.length < FIELD_LIMITS.FF_IGN_MIN) {
+    throw new Error(`Free Fire Nickname must be at least ${FIELD_LIMITS.FF_IGN_MIN} characters.`);
+  }
+
+  const regUserId = input.userId?.trim() || `manual_${cleanFfUid}`;
+  const existingSlotsSnap = await getDocs(
+    collection(db, 'tournaments', tournament.id, 'lobbySlots')
+  );
+  const occupied = new Set<number>();
+  existingSlotsSnap.forEach((d) => {
+    const s = Number((d.data() as Partial<LobbySlot>).slotNumber || d.id);
+    if (Number.isFinite(s) && s >= 1) occupied.add(s);
+  });
+
+  const totalSlots = Math.max(2, Number(tournament.totalSlots) || 2);
+  let chosenSlot = 0;
+  if (input.preferredSlot && input.preferredSlot >= 1 && input.preferredSlot <= totalSlots) {
+    if (occupied.has(input.preferredSlot)) {
+      throw new Error(`Slot #${input.preferredSlot} is already occupied. Pick an open slot.`);
+    }
+    chosenSlot = Math.round(input.preferredSlot);
+  } else {
+    for (let i = 1; i <= totalSlots; i++) {
+      if (!occupied.has(i)) {
+        chosenSlot = i;
+        break;
+      }
+    }
+  }
+  if (!chosenSlot) {
+    throw new Error('MATCH / TEAM FULL — no open slots remaining in this tournament.');
+  }
+
+  const assignment = getSlotAssignment(chosenSlot, tournament.mode, totalSlots);
+  const tRef = doc(db, 'tournaments', tournament.id);
+  const regRef = doc(db, 'tournaments', tournament.id, 'registrations', regUserId);
+  const slotRef = doc(db, 'tournaments', tournament.id, 'lobbySlots', String(chosenSlot));
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const [tSnap, regSnap, slotSnap] = await Promise.all([
+        tx.get(tRef),
+        tx.get(regRef),
+        tx.get(slotRef),
+      ]);
+      if (!tSnap.exists()) throw new Error('Tournament not found.');
+      if (regSnap.exists()) {
+        throw new Error('This player is already joined in this match.');
+      }
+      if (slotSnap.exists()) {
+        throw new Error(`Slot #${chosenSlot} was just taken. Please pick another open slot.`);
+      }
+      const tData = tSnap.data() as Omit<Tournament, 'id'>;
+      if ((Number(tData.filledSlots) || 0) >= totalSlots) {
+        throw new Error('MATCH / TEAM FULL — all slots are already filled.');
+      }
+
+      tx.set(regRef, {
+        tournamentId: tournament.id,
+        userId: regUserId,
+        playerName: cleanName,
+        ffUid: cleanFfUid,
+        ffIgn: cleanFfIgn,
+        slotNumber: chosenSlot,
+        team: assignment.team,
+        teamSlotNumber: assignment.teamSlotNumber,
+        entryPaid: 0,
+        kills: 0,
+        rank: 0,
+        rankPrize: 0,
+        totalPrize: 0,
+        payoutStatus: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(slotRef, {
+        tournamentId: tournament.id,
+        slotNumber: chosenSlot,
+        team: assignment.team,
+        teamSlotNumber: assignment.teamSlotNumber,
+        ffIgn: cleanFfIgn,
+        ffUid: cleanFfUid,
+        createdAt: serverTimestamp(),
+      });
+
+      tx.update(tRef, {
+        filledSlots: Math.min(totalSlots, (Number(tData.filledSlots) || 0) + 1),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    return {
+      slotNumber: chosenSlot,
+      slotLabel: assignment.label,
+      userId: regUserId,
+    };
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('already joined') ||
+        err.message.includes('FULL') ||
+        err.message.includes('already occupied') ||
+        err.message.includes('just taken') ||
+        err.message.includes('not found'))
+    ) {
+      throw err;
+    }
+    handleFirestoreError(
+      err,
+      OperationType.CREATE,
+      `tournaments/${tournament.id}/registrations/${regUserId}`
     );
   }
 }

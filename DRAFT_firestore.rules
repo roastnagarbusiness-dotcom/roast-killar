@@ -350,8 +350,10 @@ service cloud.firestore {
         existsAfter(depPath) &&
         depBefore.userId == userId &&
         depBefore.status == 'pending' &&
+        depBefore.screenshotMediaId.size() >= 1 &&
         depAfter.userId == userId &&
         depAfter.status == 'approved' &&
+        depAfter.screenshotMediaId == depBefore.screenshotMediaId &&
         depAfter.amount == depBefore.amount &&
         depAfter.amount == txAfter.amount;
     }
@@ -535,7 +537,6 @@ service cloud.firestore {
         );
         allow create: if isValidId(tournamentId) &&
           isValidId(userId) &&
-          isOwner(userId) &&
           isSignedIn() &&
           isValidRegistration(incoming()) &&
           incoming().tournamentId == tournamentId &&
@@ -547,19 +548,23 @@ service cloud.firestore {
           incoming().payoutStatus == 'pending' &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.status == 'upcoming' &&
-          incoming().entryPaid == get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.entryFee &&
           incoming().slotNumber is int &&
           incoming().slotNumber >= 1 &&
           incoming().slotNumber <= get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.totalSlots &&
           !exists(/databases/$(database)/documents/tournaments/$(tournamentId)/lobbySlots/$(string(incoming().slotNumber))) &&
           existsAfter(/databases/$(database)/documents/tournaments/$(tournamentId)/lobbySlots/$(string(incoming().slotNumber))) &&
           getAfter(/databases/$(database)/documents/tournaments/$(tournamentId)).data.filledSlots ==
-            get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.filledSlots + 1 &&
-          (
-            incoming().entryPaid == 0 ||
-            getAfter(/databases/$(database)/documents/users/$(userId)).data.walletBalance ==
-              get(/databases/$(database)/documents/users/$(userId)).data.walletBalance - incoming().entryPaid
+            get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.filledSlots + 1 && (
+            isAdmin() || (
+              isOwner(userId) &&
+              get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.status == 'upcoming' &&
+              incoming().entryPaid == get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.entryFee &&
+              (
+                incoming().entryPaid == 0 ||
+                getAfter(/databases/$(database)/documents/users/$(userId)).data.walletBalance ==
+                  get(/databases/$(database)/documents/users/$(userId)).data.walletBalance - incoming().entryPaid
+              )
+            )
           );
         allow update: if isValidId(tournamentId) &&
           isValidId(userId) &&
@@ -569,7 +574,7 @@ service cloud.firestore {
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time;
-        allow delete: if false;
+        allow delete: if isValidId(tournamentId) && isValidId(userId) && isAdmin();
       }
 
       match /lobbySlots/{slotId} {
@@ -621,25 +626,23 @@ service cloud.firestore {
         incoming().userId == request.auth.uid &&
         (!('email' in request.auth.token) || incoming().playerEmail == '' || incoming().playerEmail.lower() == request.auth.token.email.lower()) &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time && (
+        incoming().updatedAt == request.time &&
+        isValidId(incoming().screenshotMediaId) &&
+        (
+          (exists(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)) &&
+            get(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)).data.ownerId == request.auth.uid &&
+            get(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)).data.purpose == 'deposit_screenshot') ||
+          (existsAfter(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)) &&
+            getAfter(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)).data.ownerId == request.auth.uid &&
+            getAfter(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)).data.purpose == 'deposit_screenshot')
+        ) && (
           (
             incoming().status == 'pending' &&
-            incoming().adminNote == '' &&
-            (
-              incoming().screenshotMediaId == '' ||
-              (exists(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)) &&
-                get(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)).data.ownerId == request.auth.uid) ||
-              (existsAfter(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)) &&
-                getAfter(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)).data.ownerId == request.auth.uid)
-            )
+            incoming().adminNote == ''
           ) ||
           (
             incoming().status == 'approved' &&
             isPosNumber(incoming().amount, 10, 50000) &&
-            isValidId(incoming().screenshotMediaId) &&
-            existsAfter(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)) &&
-            getAfter(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)).data.ownerId == request.auth.uid &&
-            getAfter(/databases/$(database)/documents/media/$(incoming().screenshotMediaId)).data.purpose == 'deposit_screenshot' &&
             getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.walletBalance ==
               get(/databases/$(database)/documents/users/$(request.auth.uid)).data.walletBalance + incoming().amount
           )
@@ -658,6 +661,7 @@ service cloud.firestore {
           (isAdmin() && incoming().status in ['approved', 'rejected']) ||
           (
             existing().userId == request.auth.uid &&
+            existing().screenshotMediaId.size() >= 1 &&
             incoming().status == 'approved' &&
             isPosNumber(existing().amount, 10, 50000) &&
             getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.walletBalance ==
@@ -730,13 +734,8 @@ service cloud.firestore {
                 existsAfter(/databases/$(database)/documents/deposits/$(incoming().refId)) &&
                 getAfter(/databases/$(database)/documents/deposits/$(incoming().refId)).data.userId == request.auth.uid &&
                 getAfter(/databases/$(database)/documents/deposits/$(incoming().refId)).data.amount == incoming().amount &&
-                getAfter(/databases/$(database)/documents/deposits/$(incoming().refId)).data.status == 'approved' && (
-                  getAfter(/databases/$(database)/documents/deposits/$(incoming().refId)).data.screenshotMediaId.size() >= 1 ||
-                  (exists(/databases/$(database)/documents/deposits/$(incoming().refId)) &&
-                    get(/databases/$(database)/documents/deposits/$(incoming().refId)).data.status == 'pending' &&
-                    get(/databases/$(database)/documents/deposits/$(incoming().refId)).data.userId == request.auth.uid &&
-                    get(/databases/$(database)/documents/deposits/$(incoming().refId)).data.amount == incoming().amount)
-                ))
+                getAfter(/databases/$(database)/documents/deposits/$(incoming().refId)).data.status == 'approved' &&
+                getAfter(/databases/$(database)/documents/deposits/$(incoming().refId)).data.screenshotMediaId.size() >= 1)
             )
           )
         );
