@@ -127,7 +127,7 @@ export function AdminCommandPanel({
     if (!soundEnabledRef.current || typeof navigator === 'undefined') return;
     if (typeof navigator.vibrate === 'function') {
       try {
-        navigator.vibrate([500, 200, 500]);
+        navigator.vibrate([300, 150, 300]);
       } catch {
         // Device/browser blocked vibration
       }
@@ -138,15 +138,16 @@ export function AdminCommandPanel({
     if (typeof window === 'undefined' || !('Notification' in window)) return;
     if (Notification.permission !== 'granted') return;
     try {
-      const title = `New Deposit: ₹${formatCoins(dep.amount)} (${formatCoins(dep.amount)} Coins)`;
-      const refText = dep.utr ? ` · UTR: ${dep.utr}` : ' · Paid via QR/UPI';
-      const body = `${dep.playerName} (${dep.paymentApp || 'UPI App'})${refText}. Tap to Send Coins / Accept.`;
+      const ffUidDisplay = dep.playerFfUid || '—';
+      const title = `New Deposit Alert: ${dep.playerName} (UID: ${ffUidDisplay}) deposited ₹${formatCoins(dep.amount)}!`;
+      const refText = dep.utr ? ` · UTR: ${dep.utr}` : '';
+      const body = `₹${formatCoins(dep.amount)} (${formatCoins(dep.amount)} Coins) via ${dep.paymentApp || 'UPI App'}${refText} · User ID: ${dep.userId}`;
       const notif = new Notification(title, {
         body,
         tag: `rk-deposit-${dep.id}`,
         requireInteraction: true,
         renotify: true,
-        vibrate: [500, 200, 500],
+        vibrate: [300, 150, 300],
       } as NotificationOptions);
       notif.onclick = () => {
         try {
@@ -938,6 +939,9 @@ export function AdminCommandPanel({
                     className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-4 rounded-xl bg-[#0A0C0F] border border-[#F97316]/35"
                   >
                     <div className="space-y-1.5 min-w-0">
+                      <p className="text-xs sm:text-sm font-bold text-[#FB923C] leading-snug">
+                        New Deposit Alert: {dep.playerName} (UID: {ffUidDisplay}) deposited ₹{formatCoins(dep.amount)}!
+                      </p>
                       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                         <span className="font-display text-3xl sm:text-4xl font-extrabold tracking-wide text-amber-300 font-mono-num leading-none">
                           ₹{formatCoins(dep.amount)} = {formatCoins(dep.amount)} Coins
@@ -946,19 +950,13 @@ export function AdminCommandPanel({
                           via {dep.paymentApp || 'UPI App'}
                         </span>
                       </div>
-                      <p className="text-sm font-semibold text-white">
-                        {dep.playerName}
-                        <span className="ml-2 text-xs font-normal font-mono-num text-slate-300">
-                          FF UID: {ffUidDisplay}
-                        </span>
-                      </p>
                       <p className="text-[11px] font-mono-num text-slate-400 break-all">
                         User ID: {dep.userId}
                         {' · '}
                         {dep.utr ? (
                           <span className="text-amber-200 font-semibold">UTR / Ref: {dep.utr}</span>
                         ) : (
-                          <span>Paid via QR/UPI (No UTR entered)</span>
+                          <span>Paid via QR/UPI</span>
                         )}
                         {' · '}
                         {formatExactDateTime(dep.createdAt)}
@@ -1206,34 +1204,38 @@ export function AdminCommandPanel({
             </div>
             <div className="p-4 space-y-3">
               {isAutoApproved ? (
-                <p className="text-xs text-slate-100 leading-relaxed">
-                  <span className="font-semibold text-emerald-400">New Auto-Approved Deposit: </span>
-                  <span className="font-semibold">{livePopupDeposit.playerName}</span> added{' '}
-                  <span className="font-mono-num font-bold text-amber-300">
-                    ₹{formatCoins(livePopupDeposit.amount)} ({formatCoins(livePopupDeposit.amount)} Coins)
-                  </span>{' '}
-                  via{' '}
-                  <span className="font-semibold text-white">
-                    {livePopupDeposit.paymentApp || 'UPI App'}
-                  </span>
-                  <span className="block text-[11px] font-mono-num text-slate-400 mt-1">
-                    UID: {ffUidDisplay} · {formatExactDateTime(livePopupDeposit.createdAt)}
-                  </span>
-                </p>
+                <div className="space-y-1.5">
+                  <p className="text-xs sm:text-sm font-bold text-emerald-400 leading-snug">
+                    New Deposit Alert: {livePopupDeposit.playerName} (UID: {ffUidDisplay}) deposited ₹{formatCoins(livePopupDeposit.amount)}!
+                  </p>
+                  <p className="text-xs text-slate-200 leading-relaxed">
+                    <span className="font-mono-num font-bold text-amber-300">
+                      ₹{formatCoins(livePopupDeposit.amount)} ({formatCoins(livePopupDeposit.amount)} Coins)
+                    </span>{' '}
+                    via{' '}
+                    <span className="font-semibold text-white">
+                      {livePopupDeposit.paymentApp || 'UPI App'}
+                    </span>{' '}
+                    — credited to wallet.
+                    <span className="block text-[11px] font-mono-num text-slate-400 mt-1 break-all">
+                      User ID: {livePopupDeposit.userId} · {formatExactDateTime(livePopupDeposit.createdAt)}
+                    </span>
+                  </p>
+                </div>
               ) : (
                 <div className="space-y-1.5">
+                  <p className="text-xs sm:text-sm font-bold text-[#FB923C] leading-snug">
+                    New Deposit Alert: {livePopupDeposit.playerName} (UID: {ffUidDisplay}) deposited ₹{formatCoins(livePopupDeposit.amount)}!
+                  </p>
                   <p className="font-display text-3xl font-extrabold font-mono-num text-amber-300 leading-none">
                     ₹{formatCoins(livePopupDeposit.amount)} = {formatCoins(livePopupDeposit.amount)} Coins
                   </p>
-                  <p className="text-sm font-semibold text-white">
-                    {livePopupDeposit.playerName}{' '}
-                    <span className="text-xs font-normal text-emerald-400">
-                      via {livePopupDeposit.paymentApp || 'UPI App'}
-                    </span>
+                  <p className="text-xs text-emerald-400 font-semibold">
+                    via {livePopupDeposit.paymentApp || 'UPI App'}
                   </p>
                   <p className="text-[11px] font-mono-num text-slate-400 break-all">
                     User ID: {livePopupDeposit.userId} · FF UID: {ffUidDisplay}
-                    {livePopupDeposit.utr ? ` · UTR: ${livePopupDeposit.utr}` : ' · No UTR entered'}
+                    {livePopupDeposit.utr ? ` · UTR: ${livePopupDeposit.utr}` : ''}
                   </p>
                   <p className="text-[11px] font-mono-num text-slate-500">
                     {formatExactDateTime(livePopupDeposit.createdAt)}

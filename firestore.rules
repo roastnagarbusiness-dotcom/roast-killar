@@ -342,6 +342,20 @@ service cloud.firestore {
         depAfter.screenshotMediaId.size() >= 1;
     }
 
+    function isValidOwnerCollectedDepositDoc(userId, txAfter) {
+      let depPath = /databases/$(database)/documents/deposits/$(txAfter.refId);
+      let depBefore = get(depPath).data;
+      let depAfter = getAfter(depPath).data;
+      return exists(depPath) &&
+        existsAfter(depPath) &&
+        depBefore.userId == userId &&
+        depBefore.status == 'pending' &&
+        depAfter.userId == userId &&
+        depAfter.status == 'approved' &&
+        depAfter.amount == depBefore.amount &&
+        depAfter.amount == txAfter.amount;
+    }
+
     function isValidAtomicAutoDepositCredit(userId, txId) {
       let txPath = /databases/$(database)/documents/walletTransactions/$(txId);
       let txAfter = getAfter(txPath).data;
@@ -353,7 +367,7 @@ service cloud.firestore {
         isPosNumber(txAfter.amount, 10, 50000) &&
         incoming().walletBalance == existing().walletBalance + txAfter.amount &&
         isValidId(txAfter.refId) &&
-        isValidAutoDepositDoc(userId, txAfter);
+        (isValidAutoDepositDoc(userId, txAfter) || isValidOwnerCollectedDepositDoc(userId, txAfter));
     }
 
     function isEligibleForWithdrawal(userId) {
@@ -631,17 +645,25 @@ service cloud.firestore {
           )
         );
       allow update: if isValidId(depositId) &&
-        isAdmin() &&
+        isSignedIn() &&
         isValidDepositRequest(incoming()) &&
         existing().status == 'pending' &&
-        incoming().status in ['approved', 'rejected'] &&
         incoming().userId == existing().userId &&
         incoming().amount == existing().amount &&
         incoming().utr == existing().utr &&
         incoming().screenshotMediaId == existing().screenshotMediaId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']) && (
+          (isAdmin() && incoming().status in ['approved', 'rejected']) ||
+          (
+            existing().userId == request.auth.uid &&
+            incoming().status == 'approved' &&
+            isPosNumber(existing().amount, 10, 50000) &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.walletBalance ==
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.walletBalance + existing().amount
+          )
+        );
       allow delete: if false;
     }
 
@@ -708,8 +730,13 @@ service cloud.firestore {
                 existsAfter(/databases/$(database)/documents/deposits/$(incoming().refId)) &&
                 getAfter(/databases/$(database)/documents/deposits/$(incoming().refId)).data.userId == request.auth.uid &&
                 getAfter(/databases/$(database)/documents/deposits/$(incoming().refId)).data.amount == incoming().amount &&
-                getAfter(/databases/$(database)/documents/deposits/$(incoming().refId)).data.status == 'approved' &&
-                getAfter(/databases/$(database)/documents/deposits/$(incoming().refId)).data.screenshotMediaId.size() >= 1)
+                getAfter(/databases/$(database)/documents/deposits/$(incoming().refId)).data.status == 'approved' && (
+                  getAfter(/databases/$(database)/documents/deposits/$(incoming().refId)).data.screenshotMediaId.size() >= 1 ||
+                  (exists(/databases/$(database)/documents/deposits/$(incoming().refId)) &&
+                    get(/databases/$(database)/documents/deposits/$(incoming().refId)).data.status == 'pending' &&
+                    get(/databases/$(database)/documents/deposits/$(incoming().refId)).data.userId == request.auth.uid &&
+                    get(/databases/$(database)/documents/deposits/$(incoming().refId)).data.amount == incoming().amount)
+                ))
             )
           )
         );

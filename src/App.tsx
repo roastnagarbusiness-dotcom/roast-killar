@@ -11,6 +11,7 @@ import {
 } from './types';
 import {
   DepositSubmitResult,
+  collectDepositCoinsAtomic,
   fetchPlayerRegistration,
   fetchTournaments,
   fetchWalletTransactions,
@@ -102,6 +103,74 @@ function triggerMatchReadyDeviceAlert(tournament: Tournament) {
   }
 }
 
+function triggerUserCoinCollectAlert(deposit: DepositSubmitResult) {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([200, 100, 200]);
+    }
+  } catch {
+    // Ignore unsupported vibration
+  }
+
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (AudioCtx) {
+      const ctx = new AudioCtx();
+      const notes = [783.99, 1046.5, 1318.51];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        const start = ctx.currentTime + idx * 0.1;
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(0.16, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.26);
+      });
+      window.setTimeout(() => {
+        void ctx.close().catch(() => {});
+      }, 800);
+    }
+  } catch {
+    // Ignore audio restrictions before user gesture
+  }
+
+  const showNotif = () => {
+    try {
+      new Notification('Your Coin Collect! 🎉', {
+        body: `Your deposit of ₹${formatCoins(deposit.amount)} (${formatCoins(deposit.amount)} Coins) is ready. Tap to collect your coins into your wallet.`,
+        tag: `rk-collect-${deposit.depositId}`,
+        renotify: true,
+        vibrate: [200, 100, 200],
+      } as NotificationOptions);
+    } catch {
+      // Ignore browser notification restrictions
+    }
+  };
+
+  try {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      if (Notification.permission === 'granted') {
+        showNotif();
+      } else if (Notification.permission === 'default') {
+        void Notification.requestPermission()
+          .then((perm) => {
+            if (perm === 'granted') showNotif();
+          })
+          .catch(() => {});
+      }
+    }
+  } catch {
+    // Ignore permission errors
+  }
+}
+
 function ArenaShell() {
   const { user, profile, isAdmin, authReady, authError, signInWithGoogle, clearAuthError } =
     useAuth();
@@ -125,6 +194,13 @@ function ArenaShell() {
   const [resultsTarget, setResultsTarget] = useState<Tournament | null>(null);
   const [depositOpen, setDepositOpen] = useState(false);
   const [depositSuccess, setDepositSuccess] = useState<DepositSubmitResult | null>(null);
+  const [collectingCoins, setCollectingCoins] = useState(false);
+  const [collectError, setCollectError] = useState('');
+  const [collectedInfo, setCollectedInfo] = useState<{
+    amount: number;
+    newBalance: number;
+    paymentApp: string;
+  } | null>(null);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [withdrawSuccess, setWithdrawSuccess] = useState<WithdrawSubmittedInfo | null>(null);
   const [installOpen, setInstallOpen] = useState(false);
@@ -939,76 +1015,178 @@ function ArenaShell() {
           onSubmitted={(result) => {
             setDepositOpen(false);
             setWalletRefreshSignal((n) => n + 1);
+            setCollectError('');
+            setCollectedInfo(null);
             setDepositSuccess(result);
+            triggerUserCoinCollectAlert(result);
             notify(
-              `Request sent to Admin for ₹${formatCoins(result.amount)}. Coins will be credited on approval.`
+              `Your Coin Collect! 🎉 Tap Collect / Accept ${formatCoins(result.amount)} Coins.`
             );
           }}
         />
       )}
 
-      {depositSuccess && (
+      {depositSuccess && profile && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
-          aria-label="Deposit Request Sent"
+          aria-label="Your Coin Collect"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setDepositSuccess(null);
+            if (e.target === e.currentTarget && !collectingCoins) {
+              setDepositSuccess(null);
+              setCollectedInfo(null);
+              setCollectError('');
+            }
           }}
         >
-          <div className="w-full max-w-sm bg-[#12151B] border border-[#F97316]/50 rounded-2xl shadow-2xl p-6 text-center space-y-4">
-            <div className="w-14 h-14 mx-auto rounded-full bg-[#F97316]/15 border border-[#F97316]/45 flex items-center justify-center text-[#FB923C]">
-              <CheckCircle2 className="w-8 h-8" />
+          <div
+            className={`w-full max-w-sm bg-[#12151B] border-2 rounded-2xl shadow-2xl p-6 text-center space-y-4 ${
+              collectedInfo ? 'border-emerald-500/70' : 'border-amber-400/70'
+            }`}
+          >
+            <div
+              className={`w-16 h-16 mx-auto rounded-full flex items-center justify-center border ${
+                collectedInfo
+                  ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-400'
+                  : 'bg-amber-400/15 border-amber-300/60 text-amber-300'
+              }`}
+            >
+              {collectedInfo ? (
+                <CheckCircle2 className="w-9 h-9" />
+              ) : (
+                <Coins className="w-9 h-9" />
+              )}
             </div>
-            <div className="space-y-1.5">
-              <h2 className="font-display text-3xl font-extrabold tracking-wide text-white">
-                Request Sent to Admin!
-              </h2>
-              <p className="text-sm text-slate-300 leading-relaxed">
-                Admin has been notified for{' '}
-                <span className="font-mono-num font-bold text-amber-300">
-                  ₹{formatCoins(depositSuccess.amount)} ({formatCoins(depositSuccess.amount)} Coins)
-                </span>{' '}
-                via <span className="font-semibold text-white">{depositSuccess.paymentApp}</span>.
-                {depositSuccess.utr ? (
-                  <span className="block text-xs font-mono-num text-slate-400 mt-1">
-                    UTR / Ref: {depositSuccess.utr}
+
+            {collectedInfo ? (
+              <>
+                <div className="space-y-1.5">
+                  <h2 className="font-display text-3xl font-extrabold tracking-wide text-white">
+                    Coins Collected!
+                  </h2>
+                  <p className="text-sm text-slate-300 leading-relaxed">
+                    <span className="font-mono-num font-bold text-emerald-400">
+                      +{formatCoins(collectedInfo.amount)} Coins
+                    </span>{' '}
+                    added to your live wallet balance and saved in your coin history.
+                  </p>
+                </div>
+                <div className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#1C1608] border border-amber-400/45 text-amber-200">
+                  <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-gradient-to-br from-yellow-300 via-amber-400 to-yellow-600 text-[#1C1400] shrink-0">
+                    <Coins className="w-3 h-3 stroke-[2.5]" />
                   </span>
-                ) : null}
-              </p>
-              <p className="text-xs text-slate-400 leading-relaxed pt-1">
-                Your coins will be credited immediately once Admin taps Accept.
-              </p>
-            </div>
-            <div className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#1C1608] border border-amber-400/45 text-amber-200">
-              <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-gradient-to-br from-yellow-300 via-amber-400 to-yellow-600 text-[#1C1400] shrink-0">
-                <Coins className="w-3 h-3 stroke-[2.5]" />
-              </span>
-              <span className="text-xs text-amber-200/80">Current Balance:</span>
-              <span className="font-mono-num text-sm font-bold text-amber-300">
-                {formatCoins(profile?.walletBalance ?? 0)} Coins
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setDepositSuccess(null);
-                  setActiveView('wallet');
-                }}
-                className="py-2.5 px-4 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white"
-              >
-                View Wallet
-              </button>
-              <button
-                type="button"
-                onClick={() => setDepositSuccess(null)}
-                className="py-2.5 px-4 text-xs font-semibold rounded-lg border border-white/15 text-slate-200 hover:bg-white/[0.06]"
-              >
-                Done
-              </button>
-            </div>
+                  <span className="text-xs text-amber-200/80">Updated Balance:</span>
+                  <span className="font-mono-num text-sm font-bold text-amber-300">
+                    {formatCoins(profile.walletBalance ?? collectedInfo.newBalance)} Coins
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDepositSuccess(null);
+                      setCollectedInfo(null);
+                      setActiveView('tournaments');
+                    }}
+                    className="py-2.5 px-4 text-xs font-semibold rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white"
+                  >
+                    Join a Match
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDepositSuccess(null);
+                      setCollectedInfo(null);
+                      setActiveView('wallet');
+                    }}
+                    className="py-2.5 px-4 text-xs font-semibold rounded-lg border border-white/15 text-slate-200 hover:bg-white/[0.06]"
+                  >
+                    View History
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <h2 className="font-display text-3xl font-extrabold tracking-wide text-amber-300">
+                    Your Coin Collect! 🎉
+                  </h2>
+                  <p className="text-sm text-slate-200 leading-relaxed">
+                    Your deposit of{' '}
+                    <span className="font-mono-num font-bold text-white">
+                      ₹{formatCoins(depositSuccess.amount)} ({formatCoins(depositSuccess.amount)} Coins)
+                    </span>{' '}
+                    is ready. Tap below to collect your coins into your wallet.
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    Payment method: <span className="text-slate-200 font-medium">{depositSuccess.paymentApp}</span>
+                  </p>
+                </div>
+
+                {collectError && <p className="text-xs text-red-400">{collectError}</p>}
+
+                <div className="space-y-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={collectingCoins}
+                    onClick={async () => {
+                      setCollectError('');
+                      setCollectingCoins(true);
+                      try {
+                        const res = await collectDepositCoinsAtomic(
+                          depositSuccess.depositId,
+                          profile.uid
+                        );
+                        setCollectedInfo(res);
+                        setWalletRefreshSignal((n) => n + 1);
+                        try {
+                          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                            navigator.vibrate([100, 50, 100]);
+                          }
+                        } catch {
+                          // Ignore unsupported vibration
+                        }
+                        notify(
+                          `+${formatCoins(res.amount)} Coins collected into your wallet!`
+                        );
+                      } catch (err) {
+                        const msg = extractFriendlyError(err, 'Could not collect coins.');
+                        if (msg.toLowerCase().includes('already been credited')) {
+                          setCollectedInfo({
+                            amount: depositSuccess.amount,
+                            newBalance: profile.walletBalance,
+                            paymentApp: depositSuccess.paymentApp,
+                          });
+                          setWalletRefreshSignal((n) => n + 1);
+                        } else {
+                          setCollectError(msg);
+                        }
+                      } finally {
+                        setCollectingCoins(false);
+                      }
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-5 text-sm font-extrabold rounded-xl bg-gradient-to-r from-amber-400 via-[#F97316] to-amber-500 hover:brightness-110 disabled:opacity-60 text-[#0A0C0F] shadow-lg"
+                  >
+                    <Coins className="w-4 h-4 stroke-[2.5]" />
+                    {collectingCoins
+                      ? 'Collecting Coins...'
+                      : `Collect / Accept ${formatCoins(depositSuccess.amount)} Coins`}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={collectingCoins}
+                    onClick={() => {
+                      setDepositSuccess(null);
+                      setCollectError('');
+                    }}
+                    className="w-full py-2 text-xs font-medium text-slate-400 hover:text-slate-200"
+                  >
+                    Later (View in Wallet)
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

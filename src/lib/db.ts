@@ -770,6 +770,88 @@ export async function submitDepositRequest(
   }
 }
 
+export interface CollectDepositResult {
+  amount: number;
+  newBalance: number;
+  paymentApp: string;
+}
+
+export async function collectDepositCoinsAtomic(
+  depositId: string,
+  userId: string
+): Promise<CollectDepositResult> {
+  const depRef = doc(db, 'deposits', depositId);
+  const uRef = doc(db, 'users', userId);
+  const txId = makeSafeId('cr');
+  const txRef = doc(db, 'walletTransactions', txId);
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const [depSnap, uSnap] = await Promise.all([tx.get(depRef), tx.get(uRef)]);
+      if (!depSnap.exists()) {
+        throw new Error('Deposit record not found.');
+      }
+      if (!uSnap.exists()) {
+        throw new Error('Player wallet not found. Please sign out and sign in again.');
+      }
+      const dData = depSnap.data() as DepositRequest;
+      const uData = uSnap.data() as UserProfile;
+      if (dData.userId !== userId) {
+        throw new Error('You can only collect coins from your own deposit.');
+      }
+      if (dData.status === 'approved') {
+        throw new Error('Coins for this deposit have already been credited to your wallet.');
+      }
+      if (dData.status !== 'pending') {
+        throw new Error('This deposit request is no longer active.');
+      }
+      const cleanAmount = Math.round(Number(dData.amount) || 0);
+      const nextBalance = (Number(uData.walletBalance) || 0) + cleanAmount;
+      const paymentApp = dData.paymentApp || 'UPI App';
+
+      tx.update(depRef, {
+        status: 'approved',
+        adminNote: 'Collected by player',
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(txRef, {
+        userId,
+        type: 'deposit',
+        amount: cleanAmount,
+        direction: 'credit',
+        label: `Deposit Collected · +${cleanAmount} Coins via ${paymentApp}`.slice(0, 140),
+        tournamentId: '',
+        refId: depositId,
+        createdAt: serverTimestamp(),
+      });
+
+      tx.update(uRef, {
+        walletBalance: nextBalance,
+        lastTxId: txId,
+        updatedAt: serverTimestamp(),
+      });
+
+      return {
+        amount: cleanAmount,
+        newBalance: nextBalance,
+        paymentApp,
+      };
+    });
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('already been credited') ||
+        err.message.includes('no longer active') ||
+        err.message.includes('only collect') ||
+        err.message.includes('not found'))
+    ) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.WRITE, `deposits/${depositId}`);
+  }
+}
+
 export interface WithdrawalPayoutInput {
   payoutMethod: PayoutMethod;
   upiId?: string;
