@@ -90,8 +90,33 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
   const logoUrl = customLogoUrl || DEFAULT_APP_LOGO_URL;
 
   useEffect(() => {
-    updateBrowserIcons(logoUrl);
-  }, [logoUrl]);
+    if (customLogoUrl) {
+      updateBrowserIcons(customLogoUrl);
+      return;
+    }
+    const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (favicon) {
+      favicon.href = '/favicon-64x64.png';
+      favicon.type = 'image/png';
+    }
+    const shortcutIcon = document.querySelector<HTMLLinkElement>('link[rel="shortcut icon"]');
+    if (shortcutIcon) {
+      shortcutIcon.href = '/favicon-64x64.png';
+      shortcutIcon.type = 'image/png';
+    }
+    const appleIcon = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+    if (appleIcon) {
+      appleIcon.href = '/apple-touch-icon.png';
+    }
+    const ogImage = document.querySelector<HTMLMetaElement>('meta[property="og:image"]');
+    if (ogImage) {
+      ogImage.content = '/pwa-512x512.png';
+    }
+    const twitterImage = document.querySelector<HTMLMetaElement>('meta[name="twitter:image"]');
+    if (twitterImage) {
+      twitterImage.content = '/pwa-512x512.png';
+    }
+  }, [customLogoUrl]);
 
   return (
     <AppConfigContext.Provider value={{ logoUrl, customLogoUrl, loading }}>

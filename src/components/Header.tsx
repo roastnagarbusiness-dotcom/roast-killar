@@ -45,14 +45,17 @@ export function Header({
   return (
     <header className="sticky top-0 z-40 h-16 bg-[#0A0C0F]/92 backdrop-blur-md border-b border-white/[0.08]">
       <div className="max-w-[1280px] mx-auto h-full px-3.5 sm:px-6 flex items-center justify-between gap-2 sm:gap-6 lg:gap-8">
-        {/* Zone 1: Dynamic App Logo + Single-line brand wordmark */}
+        {/* Zone 1: Official app logo (no separate text wordmark) */}
         <button
           type="button"
           onClick={() => handleSelect('tournaments')}
-          className="inline-flex items-center gap-2 sm:gap-2.5 font-display text-lg sm:text-[24px] font-extrabold tracking-[0.06em] text-white hover:text-[#FB923C] transition-colors whitespace-nowrap shrink-0"
+          aria-label="ROAST KILLAR Home"
+          className="inline-flex items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316] transition-transform hover:scale-105 shrink-0"
         >
-          <AppLogo className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg object-cover border border-white/15 shrink-0" />
-          <span>ROAST KILLAR</span>
+          <AppLogo
+            alt="ROAST KILLAR"
+            className="w-11 h-11 sm:w-12 sm:h-12 rounded-full object-cover border border-red-500/40 shadow-[0_0_12px_rgba(239,68,68,0.28)] shrink-0"
+          />
         </button>
 
         {/* Zone 2: Clean single-line text nav links */}

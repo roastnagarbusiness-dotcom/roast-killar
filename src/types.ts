@@ -52,7 +52,7 @@ export interface PaymentSettings {
   updatedAt: Timestamp | null;
 }
 
-export const DEFAULT_APP_LOGO_URL = '/pwa-192x192.png';
+export const DEFAULT_APP_LOGO_URL = '/assets/aistudio/Roast_Killar__Red_Crown_Battleground_c56ee663.png';
 
 export interface AppConfig {
   logoUrl: string;

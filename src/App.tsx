@@ -922,12 +922,12 @@ function ArenaShell() {
 
       <footer className="border-t border-white/[0.08] bg-[#0A0C0F]">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-          <div className="flex items-center gap-3">
-            <AppLogo className="w-7 h-7 rounded-lg object-cover border border-white/15 shrink-0" />
-            <span className="font-display text-lg font-bold tracking-[0.06em] text-slate-200">
-              ROAST KILLAR
-            </span>
-            <span className="hidden sm:inline">Free Fire Custom Room Tournaments</span>
+          <div className="flex items-center gap-3.5">
+            <AppLogo
+              alt="ROAST KILLAR"
+              className="w-12 h-12 sm:w-14 sm:h-14 rounded-full object-cover border border-red-500/40 shadow-[0_0_14px_rgba(239,68,68,0.25)] shrink-0"
+            />
+            <span className="hidden sm:inline text-slate-400">Free Fire Custom Room Tournaments</span>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-5">
             <button
