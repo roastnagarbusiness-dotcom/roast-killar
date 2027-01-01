@@ -1,6 +1,7 @@
 import { Check, Copy, Download, Share2, Smartphone, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { copyToClipboard } from '../lib/formatters';
+import { AppLogo } from './AppLogo';
 
 export const OFFICIAL_APP_URL = 'https://roast-killar.vercel.app';
 
@@ -81,10 +82,9 @@ export function InstallAppModal({
       <div className="w-full max-w-md bg-[#12151B] border border-white/12 rounded-2xl shadow-2xl overflow-hidden">
         <div className="px-6 py-4 border-b border-white/[0.08] flex items-start justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
-            <img
-              src="/pwa-192x192.png"
+            <AppLogo
               alt="ROAST KILLAR app icon"
-              className="w-11 h-11 rounded-xl border border-white/10 shrink-0"
+              className="w-11 h-11 rounded-xl object-cover border border-white/10 shrink-0"
             />
             <div className="min-w-0">
               <h2 className="font-display text-2xl font-bold tracking-wide text-white leading-none">

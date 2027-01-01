@@ -17,6 +17,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
+import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage';
 import { User } from 'firebase/auth';
 import {
   AllowedMimeType,
@@ -43,7 +44,7 @@ import {
   WithdrawalRequest,
   getSlotAssignment,
 } from '../types';
-import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType, storage } from './firebase';
 import { makeSafeId } from './formatters';
 
 export async function ensureUserProfile(user: User): Promise<UserProfile> {
@@ -1954,3 +1955,59 @@ export async function seedStarterTournaments(adminUid: string): Promise<void> {
     handleFirestoreError(err, OperationType.WRITE, 'tournaments');
   }
 }
+
+export async function uploadAndSaveAppLogo(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please select a valid image file (PNG, JPG, WebP, SVG, or GIF).');
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('Logo image must be smaller than 5 MB.');
+  }
+
+  let downloadUrl = '';
+  try {
+    const logoStorageRef = storageRef(storage, 'branding/app-logo');
+    await uploadBytes(logoStorageRef, file, {
+      contentType: file.type,
+      cacheControl: 'public,max-age=300',
+    });
+    const rawUrl = await getDownloadURL(logoStorageRef);
+    const sep = rawUrl.includes('?') ? '&' : '?';
+    downloadUrl = `${rawUrl}${sep}v=${Date.now()}`;
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    const msg = err instanceof Error ? err.message : String(err);
+    if (
+      code === 'storage/unauthorized' ||
+      code === 'storage/bucket-not-found' ||
+      code === 'storage/retry-limit-exceeded'
+    ) {
+      throw new Error(
+        `Firebase Storage upload blocked (${code}). Enable Firebase Storage and apply the provided storage.rules in Firebase Console, then try again.`
+      );
+    }
+    throw new Error(`Could not upload logo to Firebase Storage: ${msg}`);
+  }
+
+  try {
+    await setDoc(doc(db, 'settings', 'appConfig'), {
+      logoUrl: downloadUrl,
+      updatedAt: serverTimestamp(),
+    });
+    return downloadUrl;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'settings/appConfig');
+  }
+}
+
+export async function resetAppLogo(): Promise<void> {
+  try {
+    await setDoc(doc(db, 'settings', 'appConfig'), {
+      logoUrl: '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'settings/appConfig');
+  }
+}
+

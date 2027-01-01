@@ -2,6 +2,7 @@ import { Coins, Download, Menu, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { formatCoins } from '../lib/formatters';
+import { AppLogo } from './AppLogo';
 
 export type ActiveView = 'tournaments' | 'my-matches' | 'wallet' | 'command';
 
@@ -44,13 +45,14 @@ export function Header({
   return (
     <header className="sticky top-0 z-40 h-16 bg-[#0A0C0F]/92 backdrop-blur-md border-b border-white/[0.08]">
       <div className="max-w-[1280px] mx-auto h-full px-3.5 sm:px-6 flex items-center justify-between gap-2 sm:gap-6 lg:gap-8">
-        {/* Zone 1: Single-line brand wordmark */}
+        {/* Zone 1: Dynamic App Logo + Single-line brand wordmark */}
         <button
           type="button"
           onClick={() => handleSelect('tournaments')}
-          className="font-display text-xl sm:text-[26px] font-extrabold tracking-[0.06em] text-white hover:text-[#FB923C] transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2 sm:gap-2.5 font-display text-lg sm:text-[24px] font-extrabold tracking-[0.06em] text-white hover:text-[#FB923C] transition-colors whitespace-nowrap shrink-0"
         >
-          ROAST KILLAR
+          <AppLogo className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg object-cover border border-white/15 shrink-0" />
+          <span>ROAST KILLAR</span>
         </button>
 
         {/* Zone 2: Clean single-line text nav links */}

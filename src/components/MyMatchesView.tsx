@@ -1,6 +1,7 @@
 import { Clock, KeyRound, Trophy } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Registration, Tournament } from '../types';
+import { AppLogo } from './AppLogo';
 import {
   formatCoins,
   formatCountdown,
@@ -45,6 +46,7 @@ export function MyMatchesView({
   if (!isSignedIn) {
     return (
       <section className="max-w-[1280px] mx-auto px-4 sm:px-6 py-16 text-center">
+        <AppLogo className="w-16 h-16 rounded-2xl object-cover border border-white/15 mx-auto mb-4 shadow-lg" />
         <h1 className="font-display text-4xl font-bold tracking-wide text-white">My Matches</h1>
         <p className="mt-2 text-sm text-slate-400 max-w-md mx-auto">
           Sign in with Google to view your registered Free Fire tournaments, slot numbers, and

@@ -25,6 +25,8 @@ import {
 import { extractFriendlyError } from './lib/firebase';
 import { copyToClipboard, formatCoins, makeSafeId } from './lib/formatters';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { AppConfigProvider } from './context/AppConfigContext';
+import { AppLogo } from './components/AppLogo';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ActiveView, Header } from './components/Header';
 import { TournamentCard } from './components/TournamentCard';
@@ -920,11 +922,12 @@ function ArenaShell() {
 
       <footer className="border-t border-white/[0.08] bg-[#0A0C0F]">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
+            <AppLogo className="w-7 h-7 rounded-lg object-cover border border-white/15 shrink-0" />
             <span className="font-display text-lg font-bold tracking-[0.06em] text-slate-200">
               ROAST KILLAR
             </span>
-            <span>Free Fire Custom Room Tournaments</span>
+            <span className="hidden sm:inline">Free Fire Custom Room Tournaments</span>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-5">
             <button
@@ -1324,9 +1327,11 @@ function ArenaShell() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <AuthProvider>
-        <ArenaShell />
-      </AuthProvider>
+      <AppConfigProvider>
+        <AuthProvider>
+          <ArenaShell />
+        </AuthProvider>
+      </AppConfigProvider>
     </ErrorBoundary>
   );
 }

@@ -52,6 +52,13 @@ export interface PaymentSettings {
   updatedAt: Timestamp | null;
 }
 
+export const DEFAULT_APP_LOGO_URL = '/pwa-192x192.png';
+
+export interface AppConfig {
+  logoUrl: string;
+  updatedAt: Timestamp | null;
+}
+
 export interface MediaAsset {
   ownerId: string;
   purpose: MediaPurpose;

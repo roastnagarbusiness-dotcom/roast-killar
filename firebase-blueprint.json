@@ -47,6 +47,16 @@
       },
       "required": ["upiId", "payeeName", "instructions", "qrMediaId", "updatedAt"]
     },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Global real-time app branding configuration (dynamic logo URL stored in Firebase Storage).",
+      "type": "object",
+      "properties": {
+        "logoUrl": { "type": "string", "maxLength": 2048 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logoUrl", "updatedAt"]
+    },
     "MediaAsset": {
       "title": "MediaAsset",
       "description": "Compact base64-compressed image stored in isolation (QR code, tournament thumbnail, deposit proof).",
@@ -303,6 +313,10 @@
     "/settings/payment": {
       "schema": { "$ref": "#/entities/PaymentSettings" },
       "description": "Admin-managed UPI ID, payee label, instructions, and QR asset pointer."
+    },
+    "/settings/appConfig": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Admin-managed global app branding configuration (public read, admin write)."
     },
     "/media/{mediaId}": {
       "schema": { "$ref": "#/entities/MediaAsset" },

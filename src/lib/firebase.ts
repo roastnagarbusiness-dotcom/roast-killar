@@ -1,11 +1,13 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
@@ -73,7 +75,10 @@ export function extractFriendlyError(err: unknown, fallback = 'Something went wr
       if (parsed.error.toLowerCase().includes('permission')) {
         const p = parsed.path || '';
         const isAdminPath =
-          p.startsWith('admins') || p === 'system/adminCheck' || p === 'settings/payment';
+          p.startsWith('admins') ||
+          p === 'system/adminCheck' ||
+          p === 'settings/payment' ||
+          p === 'settings/appConfig';
         if (isAdminPath) {
           return `Permission denied on ${p}: ${parsed.error}. Make sure you are signed in with the verified Admin Google account.`;
         }

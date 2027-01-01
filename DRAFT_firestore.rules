@@ -101,6 +101,14 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidAppConfig(data) {
+      return data.keys().hasAll(['logoUrl', 'updatedAt']) &&
+        data.keys().hasOnly(['logoUrl', 'updatedAt']) &&
+        isValidString(data.logoUrl, 0, 2048) &&
+        (data.logoUrl == '' || data.logoUrl.matches('^https://.*')) &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidMediaAsset(data) {
       return data.keys().hasAll(['ownerId', 'purpose', 'mimeType', 'dataUrl', 'createdAt']) &&
         data.keys().hasOnly(['ownerId', 'purpose', 'mimeType', 'dataUrl', 'createdAt']) &&
@@ -459,6 +467,13 @@ service cloud.firestore {
       allow get: if true;
       allow list: if false;
       allow create, update: if isAdmin() && isValidPaymentSettings(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /settings/appConfig {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidAppConfig(incoming()) && incoming().updatedAt == request.time;
       allow delete: if false;
     }
 

@@ -59,6 +59,7 @@ import {
   refundPlayerEntryAtomic,
   rejectDepositAtomic,
   rejectWithdrawalAtomic,
+  resetAppLogo,
   savePaymentSettings,
   saveRoomCredentials,
   seedStarterTournaments,
@@ -71,6 +72,7 @@ import {
   syncMissingLobbySlots,
   syncPublicRegisteredUsers,
   updateTournamentStatus,
+  uploadAndSaveAppLogo,
 } from '../lib/db';
 import { TeamLobbyBoard } from './TeamLobbyBoard';
 import { extractFriendlyError } from '../lib/firebase';
@@ -85,6 +87,8 @@ import {
 } from '../lib/formatters';
 import { CompressedImage, compressImageFile } from '../lib/imageUtils';
 import { ArenaImage } from './ArenaImage';
+import { AppLogo } from './AppLogo';
+import { useAppConfig } from '../context/AppConfigContext';
 
 type AdminTab =
   | 'matches'
@@ -95,6 +99,7 @@ type AdminTab =
   | 'deposits'
   | 'withdraws'
   | 'send-coins'
+  | 'logo'
   | 'payments';
 
 interface AdminCommandPanelProps {
@@ -228,6 +233,15 @@ export function AdminCommandPanel({
   const [savingPay, setSavingPay] = useState(false);
   const [compressingQr, setCompressingQr] = useState(false);
   const [payFeedback, setPayFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  /* ── Dynamic App Logo (Branding) State ── */
+  const { logoUrl: currentAppLogoUrl, customLogoUrl } = useAppConfig();
+  const [selectedLogoFile, setSelectedLogoFile] = useState<File | null>(null);
+  const [selectedLogoPreview, setSelectedLogoPreview] = useState<string>('');
+  const [savingLogo, setSavingLogo] = useState(false);
+  const [logoFeedback, setLogoFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
 
   /* ── Deposit & Withdrawal State ── */
   const [deposits, setDeposits] = useState<DepositRequest[]>([]);
@@ -904,6 +918,83 @@ export function AdminCommandPanel({
     }
   }
 
+  /* ── Handlers: Dynamic App Logo ── */
+  function handleLogoFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setLogoFeedback({
+        type: 'err',
+        text: 'Please choose a valid image file (PNG, JPG, WebP, SVG, or GIF).',
+      });
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setLogoFeedback({ type: 'err', text: 'Logo image must be smaller than 5 MB.' });
+      return;
+    }
+    if (selectedLogoPreview) {
+      URL.revokeObjectURL(selectedLogoPreview);
+    }
+    setSelectedLogoFile(file);
+    setSelectedLogoPreview(URL.createObjectURL(file));
+    setLogoFeedback(null);
+  }
+
+  async function handleSaveAppLogo(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedLogoFile) {
+      setLogoFeedback({ type: 'err', text: 'Please select a logo image first.' });
+      return;
+    }
+    setSavingLogo(true);
+    setLogoFeedback(null);
+    try {
+      await uploadAndSaveAppLogo(selectedLogoFile);
+      if (selectedLogoPreview) {
+        URL.revokeObjectURL(selectedLogoPreview);
+      }
+      setSelectedLogoFile(null);
+      setSelectedLogoPreview('');
+      setLogoFeedback({
+        type: 'ok',
+        text: 'App logo uploaded to Firebase Storage & updated live for all users!',
+      });
+      showToast('ok', 'App logo updated live across the entire app!');
+    } catch (err) {
+      const msg = extractFriendlyError(err, 'Could not upload app logo.');
+      setLogoFeedback({ type: 'err', text: msg });
+      showToast('err', msg);
+    } finally {
+      setSavingLogo(false);
+    }
+  }
+
+  async function handleResetAppLogo() {
+    setSavingLogo(true);
+    setLogoFeedback(null);
+    try {
+      await resetAppLogo();
+      if (selectedLogoPreview) {
+        URL.revokeObjectURL(selectedLogoPreview);
+      }
+      setSelectedLogoFile(null);
+      setSelectedLogoPreview('');
+      setLogoFeedback({
+        type: 'ok',
+        text: 'Reverted to default ROAST KILLAR app logo for all users.',
+      });
+      showToast('ok', 'App logo reset to default.');
+    } catch (err) {
+      const msg = extractFriendlyError(err, 'Could not reset app logo.');
+      setLogoFeedback({ type: 'err', text: msg });
+      showToast('err', msg);
+    } finally {
+      setSavingLogo(false);
+    }
+  }
+
   /* ── Handlers: Deposit / Withdrawal Actions ── */
   async function handleDepositAction(dep: DepositRequest, action: 'approve' | 'reject') {
     setBusyId(dep.id);
@@ -1140,6 +1231,7 @@ export function AdminCommandPanel({
                 badge: pendingWdCount,
               },
               { id: 'send-coins', label: 'Send Coins' },
+              { id: 'logo', label: 'Change App Logo' },
               { id: 'payments', label: 'Payment Settings' },
             ] as Array<{ id: AdminTab; label: string; badge?: number }>
           ).map((item) => (
@@ -3456,6 +3548,132 @@ export function AdminCommandPanel({
             </div>
           )}
         </div>
+      )}
+
+      {/* ─────────────── TAB 3B: CHANGE APP LOGO (FIREBASE STORAGE + REAL-TIME) ─────────────── */}
+      {tab === 'logo' && (
+        <form
+          onSubmit={(e) => void handleSaveAppLogo(e)}
+          className="bg-[#12151B] border border-white/[0.08] rounded-xl p-6 max-w-2xl space-y-6"
+        >
+          <div>
+            <h2 className="font-display text-2xl font-bold text-white flex items-center gap-2">
+              <ImageIcon className="w-5 h-5 text-[#FB923C]" />
+              Change App Logo
+            </h2>
+            <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+              Upload a new official app logo to Firebase Storage (
+              <span className="font-mono-num text-slate-300">branding/app-logo</span>) and sync it
+              via <span className="font-mono-num text-slate-300">settings/appConfig</span>. It
+              updates immediately in the Header, Footer, Login screens, Install modal, and browser
+              tab Favicon for all users without refreshing.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="p-4 rounded-xl bg-[#0A0C0F] border border-white/[0.08] flex flex-col items-center gap-3 text-center">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Current Live Logo
+              </span>
+              <AppLogo className="w-24 h-24 rounded-2xl object-cover border border-white/15 bg-[#12151B]" />
+              <span className="text-[11px] text-slate-400">
+                {customLogoUrl ? 'Custom Firebase Logo Active' : 'Default ROAST KILLAR Logo'}
+              </span>
+            </div>
+
+            <div className="p-4 rounded-xl bg-[#0A0C0F] border border-dashed border-[#F97316]/45 flex flex-col items-center justify-center gap-3 text-center">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#FB923C]">
+                New Logo Preview
+              </span>
+              {selectedLogoPreview ? (
+                <img
+                  src={selectedLogoPreview}
+                  alt="Selected new app logo preview"
+                  className="w-24 h-24 rounded-2xl object-cover border border-[#F97316]/60 bg-[#12151B]"
+                />
+              ) : (
+                <div className="w-24 h-24 rounded-2xl border border-white/10 bg-[#12151B] flex flex-col items-center justify-center text-slate-500">
+                  <Upload className="w-6 h-6 mb-1" />
+                  <span className="text-[10px]">No file chosen</span>
+                </div>
+              )}
+              <span className="text-[11px] text-slate-400 truncate max-w-full px-2">
+                {selectedLogoFile
+                  ? `${selectedLogoFile.name} (${Math.max(1, Math.round(selectedLogoFile.size / 1024))} KB)`
+                  : 'PNG, JPG, WebP, SVG, or GIF (max 5 MB)'}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-lg bg-[#181C24] hover:bg-[#1F242E] border border-white/15 text-white cursor-pointer transition-colors">
+              <Upload className="w-4 h-4 text-[#FB923C]" />
+              <span>{selectedLogoFile ? 'Choose Different Image' : 'Upload Logo Image'}</span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif"
+                onChange={handleLogoFileChange}
+                className="sr-only"
+              />
+            </label>
+
+            {selectedLogoFile && (
+              <button
+                type="button"
+                disabled={savingLogo}
+                onClick={() => {
+                  if (selectedLogoPreview) URL.revokeObjectURL(selectedLogoPreview);
+                  setSelectedLogoFile(null);
+                  setSelectedLogoPreview('');
+                  setLogoFeedback(null);
+                }}
+                className="px-3.5 py-2.5 text-xs font-medium rounded-lg border border-white/12 text-slate-300 hover:text-white hover:bg-white/[0.05]"
+              >
+                Clear Selection
+              </button>
+            )}
+          </div>
+
+          {logoFeedback && (
+            <div
+              role="alert"
+              className={`px-4 py-3 rounded-xl text-xs font-medium border break-words ${
+                logoFeedback.type === 'ok'
+                  ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
+                  : 'bg-red-500/10 border-red-500/35 text-red-300'
+              }`}
+            >
+              {logoFeedback.text}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <button
+              type="submit"
+              disabled={savingLogo || !selectedLogoFile}
+              className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-bold rounded-lg bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-50 text-white shadow-lg"
+            >
+              <Check className="w-4 h-4" />
+              {savingLogo ? 'Uploading & Saving...' : 'OK / Save Logo'}
+            </button>
+
+            {customLogoUrl && (
+              <button
+                type="button"
+                disabled={savingLogo}
+                onClick={() => void handleResetAppLogo()}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold rounded-lg border border-white/15 text-slate-300 hover:text-white hover:bg-white/[0.05] disabled:opacity-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset to Default
+              </button>
+            )}
+          </div>
+
+          <p className="text-[11px] text-slate-500 truncate">
+            Active source: <span className="font-mono-num">{currentAppLogoUrl}</span>
+          </p>
+        </form>
       )}
 
       {/* ─────────────── TAB 4: PAYMENT SETTINGS ─────────────── */}

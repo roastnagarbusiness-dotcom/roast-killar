@@ -1,5 +1,6 @@
 import { ArrowDownLeft, ArrowUpRight, Check, Lock, Plus, Save, Trophy } from 'lucide-react';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { AppLogo } from './AppLogo';
 import {
   DepositRequest,
   FIELD_LIMITS,
@@ -102,6 +103,7 @@ export function WalletView({
   if (!isSignedIn || !profile) {
     return (
       <section className="max-w-[1280px] mx-auto px-4 sm:px-6 py-16 text-center">
+        <AppLogo className="w-16 h-16 rounded-2xl object-cover border border-white/15 mx-auto mb-4 shadow-lg" />
         <h1 className="font-display text-4xl font-bold tracking-wide text-white">Coin Wallet</h1>
         <p className="mt-2 text-sm text-slate-400 max-w-md mx-auto">
           Sign in with Google to manage your Coins (1 Coin = ₹1), submit deposits, and withdraw
